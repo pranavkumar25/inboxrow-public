@@ -8,55 +8,139 @@ datasource db {
   directUrl = env("DIRECT_URL")
 }
 
-// ─── NextAuth / Auth.js tables ────────────────────────────────────────────
+// ─── BetterAuth core tables ───────────────────────────────────────────────
+// Field/table names follow BetterAuth's Prisma adapter conventions (camelCase
+// columns, lowercase @@map table names). Do NOT rename columns without also
+// updating the BetterAuth config — the adapter matches on these exact names.
+
 model User {
-  id            String       @id @default(cuid())
-  name          String?
-  email         String?      @unique
-  emailVerified DateTime?
+  id            String   @id
+  name          String
+  email         String   @unique
+  emailVerified Boolean  @default(false)
   image         String?
-  accounts      Account[]
-  sessions      Session[]
-  campaigns     Campaign[]
-  subscribers   Subscriber[]
-  tags          Tag[]
-  segments      Segment[]
-  templates     Template[]
-  createdAt     DateTime     @default(now())
-}
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
 
-model Account {
-  id                String  @id @default(cuid())
-  userId            String
-  type              String
-  provider          String
-  providerAccountId String
-  refresh_token     String? @db.Text
-  access_token      String? @db.Text
-  expires_at        Int?
-  token_type        String?
-  scope             String?
-  id_token          String? @db.Text
-  session_state     String?
-  user              User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  sessions           Session[]
+  accounts           Account[]
+  memberships        Member[]
+  sentInvitations    Invitation[]
+  createdCampaigns   Campaign[]
+  createdSubscribers Subscriber[]
+  createdTemplates   Template[]
 
-  @@unique([provider, providerAccountId])
+  @@map("user")
 }
 
 model Session {
-  id           String   @id @default(cuid())
-  sessionToken String   @unique
-  userId       String
-  expires      DateTime
-  user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  id                   String   @id
+  expiresAt            DateTime
+  token                String   @unique
+  createdAt            DateTime @default(now())
+  updatedAt            DateTime @updatedAt
+  ipAddress            String?
+  userAgent            String?
+  userId               String
+  user                 User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  // Set by BetterAuth's organization plugin — the org the session is acting in.
+  activeOrganizationId String?
+
+  @@map("session")
 }
 
-model VerificationToken {
-  identifier String
-  token      String
-  expires    DateTime
+model Account {
+  id                    String    @id
+  accountId             String
+  providerId            String
+  userId                String
+  user                  User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  accessToken           String?   @db.Text
+  refreshToken          String?   @db.Text
+  idToken               String?   @db.Text
+  accessTokenExpiresAt  DateTime?
+  refreshTokenExpiresAt DateTime?
+  scope                 String?
+  password              String?
+  createdAt             DateTime  @default(now())
+  updatedAt             DateTime  @updatedAt
 
-  @@unique([identifier, token])
+  @@map("account")
+}
+
+model Verification {
+  id         String   @id
+  identifier String
+  value      String
+  expiresAt  DateTime
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  @@map("verification")
+}
+
+// ─── Tenancy: Organization (a customer) has many members ───────────────────
+// The organization is the tenant boundary. All app data (campaigns, audience,
+// templates) is scoped to an organizationId and shared across the org's members.
+
+model Organization {
+  id        String   @id
+  name      String
+  slug      String?  @unique
+  logo      String?
+  metadata  String?  @db.Text
+  createdAt DateTime @default(now())
+
+  // ── Per-org "bring your own" Google OAuth client ──────────────────────
+  // Each customer creates their own Google Cloud project + OAuth client and
+  // pastes the credentials here (stored AES-256-GCM encrypted at rest, see
+  // server/crypto.ts). Keeping the app the customer's own "Internal" app means
+  // no Google verification is ever required. Nullable so a future centralized
+  // InboxRow app can be used as a fallback without a schema change.
+  googleClientId         String?   @db.Text // encrypted
+  googleClientSecret     String?   @db.Text // encrypted
+  // Which member's linked Google account provisions Sheets/Apps Script for the
+  // org (the admin who ran the connection). Sending still runs on each sender's
+  // own Gmail quota via the bound Apps Script.
+  googleConnectionUserId String?
+  googleConnectedAt      DateTime?
+
+  members     Member[]
+  invitations Invitation[]
+  campaigns   Campaign[]
+  subscribers Subscriber[]
+  tags        Tag[]
+  segments    Segment[]
+  templates   Template[]
+
+  @@map("organization")
+}
+
+model Member {
+  id             String       @id
+  organizationId String
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  userId         String
+  user           User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  role           String       @default("member") // owner | admin | member
+  createdAt      DateTime     @default(now())
+
+  @@unique([organizationId, userId])
+  @@map("member")
+}
+
+model Invitation {
+  id             String       @id
+  organizationId String
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  email          String
+  role           String? // role granted on accept
+  status         String       @default("pending") // pending | accepted | canceled | rejected
+  expiresAt      DateTime
+  inviterId      String
+  inviter        User         @relation(fields: [inviterId], references: [id], onDelete: Cascade)
+
+  @@map("invitation")
 }
 
 // ─── App domain ───────────────────────────────────────────────────────────
@@ -97,33 +181,39 @@ enum StepCondition {
 }
 
 model Campaign {
-  id              String         @id @default(cuid())
-  userId          String
-  user            User           @relation(fields: [userId], references: [id], onDelete: Cascade)
-  name            String
-  status          CampaignStatus @default(DRAFT)
-  subject         String
-  bodyHtml        String         @db.Text
-  fromAlias       String? // verified send-as, e.g. you@getpickcel.com
-  fromName        String?
-  timezone        String         @default("UTC")
-  sendWindowStart Int            @default(9) // hour 0-23, local to timezone
-  sendWindowEnd   Int            @default(17)
-  dailyCap        Int            @default(500)
-  unsubscribeHtml String?        @db.Text
-  spreadsheetId   String?
-  scriptId        String?
+  id             String         @id @default(cuid())
+  organizationId String
+  organization   Organization   @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  // The member who created the campaign, for attribution. Nullable so deleting
+  // a member does not delete the org's campaigns.
+  createdById    String?
+  createdBy      User?          @relation(fields: [createdById], references: [id], onDelete: SetNull)
+  name           String
+  status         CampaignStatus @default(DRAFT)
+  subject        String
+  bodyHtml       String         @db.Text
+  fromAlias      String? // verified send-as, e.g. you@yourcompany.com
+  fromName       String?
+  timezone       String         @default("UTC")
+  sendWindowStart Int           @default(9) // hour 0-23, local to timezone
+  sendWindowEnd   Int           @default(17)
+  dailyCap       Int            @default(500)
+  unsubscribeHtml String?       @db.Text
+  spreadsheetId  String?
+  scriptId       String?
   // Web-app deployment URL of the bound script. Opening it (in an in-app popup)
   // runs the sender's one-time Gmail consent + trigger install — no Sheet menu.
   scriptWebAppUrl String?
   // Set when the script's doGet reports back that the sender has authorized;
   // drives the "authorize sending" → "sending live" flip on the campaign page.
-  authorizedAt    DateTime?
-  steps           SequenceStep[]
-  contacts        Contact[]
-  events          Event[]
-  createdAt       DateTime       @default(now())
-  updatedAt       DateTime       @updatedAt
+  authorizedAt   DateTime?
+  steps          SequenceStep[]
+  contacts       Contact[]
+  events         Event[]
+  createdAt      DateTime       @default(now())
+  updatedAt      DateTime       @updatedAt
+
+  @@index([organizationId, status])
 }
 
 model SequenceStep {
@@ -190,8 +280,10 @@ enum SubscriberStatus {
 
 model Subscriber {
   id             String           @id @default(cuid())
-  userId         String
-  user           User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  organizationId String
+  organization   Organization     @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  createdById    String?
+  createdBy      User?            @relation(fields: [createdById], references: [id], onDelete: SetNull)
   email          String
   firstName      String?
   lastName       String?
@@ -209,20 +301,20 @@ model Subscriber {
   createdAt      DateTime         @default(now())
   updatedAt      DateTime         @updatedAt
 
-  @@unique([userId, email])
-  @@index([userId, status])
+  @@unique([organizationId, email])
+  @@index([organizationId, status])
 }
 
 model Tag {
-  id          String       @id @default(cuid())
-  userId      String
-  user        User         @relation(fields: [userId], references: [id], onDelete: Cascade)
-  name        String
-  tone        String       @default("neutral") // UI Badge/IconTile tone
-  subscribers Subscriber[] @relation("SubscriberTags")
-  createdAt   DateTime     @default(now())
+  id             String       @id @default(cuid())
+  organizationId String
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  name           String
+  tone           String       @default("neutral") // UI Badge/IconTile tone
+  subscribers    Subscriber[] @relation("SubscriberTags")
+  createdAt      DateTime     @default(now())
 
-  @@unique([userId, name])
+  @@unique([organizationId, name])
 }
 
 enum SegmentMatch {
@@ -231,29 +323,31 @@ enum SegmentMatch {
 }
 
 model Segment {
-  id          String       @id @default(cuid())
-  userId      String
-  user        User         @relation(fields: [userId], references: [id], onDelete: Cascade)
-  name        String
-  description String       @default("")
-  match       SegmentMatch @default(ALL)
-  conditions  Json? // SegmentCondition[]: { field, op, value }
-  createdAt   DateTime     @default(now())
-  updatedAt   DateTime     @updatedAt
+  id             String       @id @default(cuid())
+  organizationId String
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  name           String
+  description    String       @default("")
+  match          SegmentMatch @default(ALL)
+  conditions     Json? // SegmentCondition[]: { field, op, value }
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
 }
 
 // ─── Content ──────────────────────────────────────────────────────────────
 model Template {
-  id          String   @id @default(cuid())
-  userId      String
-  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
-  name        String
-  category    String   @default("Newsletter")
-  description String   @default("")
-  subject     String   @default("")
-  bodyHtml    String   @default("") @db.Text
-  gradient    String   @default("from-indigo-500 to-violet-500") // thumbnail style
-  usageCount  Int      @default(0)
-  createdAt   DateTime @default(now())
-  updatedAt   DateTime @updatedAt
+  id             String       @id @default(cuid())
+  organizationId String
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  createdById    String?
+  createdBy      User?        @relation(fields: [createdById], references: [id], onDelete: SetNull)
+  name           String
+  category       String       @default("Newsletter")
+  description    String       @default("")
+  subject        String       @default("")
+  bodyHtml       String       @default("") @db.Text
+  gradient       String       @default("from-indigo-500 to-violet-500") // thumbnail style
+  usageCount     Int          @default(0)
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
 }
