@@ -1,86 +1,66 @@
-import { cache } from "react";
-import NextAuth from "next-auth";
-import Google from "next-auth/providers/google";
-import { PrismaAdapter } from "@auth/prisma-adapter";
+import { betterAuth } from "better-auth";
+import { prismaAdapter } from "better-auth/adapters/prisma";
+import { organization } from "better-auth/plugins";
+import { nextCookies } from "better-auth/next-js";
 import { prisma } from "@/server/db";
 
 /**
- * Scopes the WEB APP needs to provision and manage the per-campaign Sheet.
- * Note: the Gmail SEND/READ permissions are NOT here — those are authorized
- * separately by the bound Apps Script at first run (under the sender's own
- * account), which is what lets us send on the sender's Gmail quota.
+ * BetterAuth server instance — InboxRow's identity + organization layer.
  *
- *   drive.file        create the campaign spreadsheet (per-file, least-privilege)
- *   spreadsheets      write contacts + config + read status back
- *   script.projects   create/update the bound Apps Script attached to the Sheet
- *   script.deployments deploy that script as a web app so the sender can authorize
- *                      sending from an in-app popup (no Sheet-menu detour)
+ * Two things are deliberately DECOUPLED here:
+ *
+ *  1. LOGIN (this file): email/password, plus an optional "Sign in with Google"
+ *     that requests only openid/email/profile — all NON-sensitive scopes, so
+ *     the centralized InboxRow Google client needs no Google verification.
+ *
+ *  2. The Google SENDING connection (server/google/*): a SEPARATE OAuth grant
+ *     that asks for the sensitive Sheets/Drive/Apps Script scopes, using either
+ *     the org's own BYO OAuth client or the centralized one. That flow stores
+ *     its tokens in GoogleSendingConnection, NOT in the BetterAuth account row.
+ *
+ * The organization plugin owns organization/member/invitation and stamps the
+ * session's activeOrganizationId (the tenant the request is acting in).
  */
-const GOOGLE_SCOPES = [
-  "openid",
-  "email",
-  "profile",
-  "https://www.googleapis.com/auth/drive.file",
-  "https://www.googleapis.com/auth/spreadsheets",
-  "https://www.googleapis.com/auth/script.projects",
-  "https://www.googleapis.com/auth/script.deployments",
-].join(" ");
 
-export const { handlers, auth, signIn, signOut } = NextAuth({
-  adapter: PrismaAdapter(prisma),
-  session: { strategy: "database" },
-  providers: [
-    Google({
-      clientId: process.env.AUTH_GOOGLE_ID,
-      clientSecret: process.env.AUTH_GOOGLE_SECRET,
-      authorization: {
-        params: {
-          scope: GOOGLE_SCOPES,
-          access_type: "offline", // get a refresh_token
-          prompt: "consent", // force refresh_token issuance on re-consent
-          include_granted_scopes: "true",
+const googleLogin =
+  process.env.GOOGLE_CLIENT_ID && process.env.GOOGLE_CLIENT_SECRET
+    ? {
+        google: {
+          clientId: process.env.GOOGLE_CLIENT_ID,
+          clientSecret: process.env.GOOGLE_CLIENT_SECRET,
+          // Login only — no sensitive scopes. The sending connection asks for
+          // Sheets/Drive/Apps Script separately (see server/google/connect.ts).
+          scope: ["openid", "email", "profile"],
         },
-      },
+      }
+    : undefined;
+
+export const auth = betterAuth({
+  appName: "InboxRow",
+  database: prismaAdapter(prisma, { provider: "postgresql" }),
+  secret: process.env.BETTER_AUTH_SECRET,
+  baseURL: process.env.BETTER_AUTH_URL,
+  emailAndPassword: {
+    enabled: true,
+    // Email verification + password reset need a transactional email provider;
+    // wire one in (Resend) and flip these on before public launch.
+    requireEmailVerification: false,
+  },
+  ...(googleLogin ? { socialProviders: googleLogin } : {}),
+  session: {
+    // Cache the session in a signed cookie to avoid a DB round-trip on every
+    // request; still backed by the Session table for revocation.
+    cookieCache: { enabled: true, maxAge: 5 * 60 },
+  },
+  plugins: [
+    organization({
+      // A brand-new signup has no org yet; the onboarding flow creates one and
+      // sets it active. Members can belong to more than one org and switch.
+      allowUserToCreateOrganization: true,
     }),
+    // Must be last — flushes Set-Cookie headers on Next.js server actions.
+    nextCookies(),
   ],
-  callbacks: {
-    session({ session, user }) {
-      if (session.user) session.user.id = user.id;
-      return session;
-    },
-  },
-  events: {
-    // NextAuth doesn't refresh a linked account's stored OAuth tokens/scopes on
-    // re-login. Persist them ourselves so re-consenting to a newly-added scope
-    // (e.g. script.deployments) actually reaches the server-side Google client —
-    // otherwise the DB keeps the old, narrower grant and calls 403.
-    async signIn({ account }) {
-      if (account?.provider !== "google" || !account.providerAccountId) return;
-      await prisma.account.updateMany({
-        where: {
-          provider: "google",
-          providerAccountId: account.providerAccountId,
-        },
-        data: {
-          access_token: account.access_token ?? undefined,
-          refresh_token: account.refresh_token ?? undefined,
-          expires_at:
-            typeof account.expires_at === "number"
-              ? account.expires_at
-              : undefined,
-          scope: account.scope ?? undefined,
-          id_token: account.id_token ?? undefined,
-          token_type: account.token_type ?? undefined,
-        },
-      });
-    },
-  },
 });
 
-/**
- * Request-deduplicated session lookup. With the database session strategy each
- * `auth()` call is a Postgres round-trip; wrapping it in React `cache()` means
- * the layout, page, and any nested server components share a single query per
- * request instead of one each. Prefer this over `auth()` in server components.
- */
-export const getSession = cache(() => auth());
+export type Session = typeof auth.$Infer.Session;

@@ -6,7 +6,7 @@ import {
   CursorArrowRaysIcon,
 } from "@heroicons/react/24/outline";
 import { ButtonLink, Stat } from "@/components/ui";
-import { requireUser } from "@/server/auth-helpers";
+import { requireOrg } from "@/server/auth-helpers";
 import {
   listSubscribers,
   audienceStats as getAudienceStats,
@@ -18,10 +18,10 @@ import { SyncAudienceButton } from "./SyncAudienceButton";
 export const dynamic = "force-dynamic";
 
 export default async function ContactsPage() {
-  const user = await requireUser();
+  const { org } = await requireOrg();
   const [contacts, audienceStats] = await Promise.all([
-    listSubscribers(user.id),
-    getAudienceStats(user.id),
+    listSubscribers(org.id),
+    getAudienceStats(org.id),
   ]);
 
   return (

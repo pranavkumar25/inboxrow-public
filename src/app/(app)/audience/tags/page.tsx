@@ -1,12 +1,12 @@
-import { requireUser } from "@/server/auth-helpers";
+import { requireOrg } from "@/server/auth-helpers";
 import { listTags } from "@/server/audience";
 import { TagsClient } from "./TagsClient";
 
 export const dynamic = "force-dynamic";
 
 export default async function TagsPage() {
-  const user = await requireUser();
-  const tags = await listTags(user.id);
+  const { org } = await requireOrg();
+  const tags = await listTags(org.id);
 
   return (
     <div className="space-y-6">

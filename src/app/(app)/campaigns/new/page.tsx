@@ -1,4 +1,4 @@
-import { requireUser } from "@/server/auth-helpers";
+import { requireOrg } from "@/server/auth-helpers";
 import { PageHeader } from "@/components/ui";
 import { getTemplateContent } from "@/server/templates";
 import { getSegment, listSegmentMembers } from "@/server/audience";
@@ -12,12 +12,12 @@ export default async function NewCampaignPage({
 }: {
   searchParams: Promise<{ template?: string; segment?: string }>;
 }) {
-  const user = await requireUser();
+  const { org } = await requireOrg();
   const { template, segment } = await searchParams;
 
   const initial: { name?: string; subject?: string; bodyHtml?: string } = {};
   if (template) {
-    const tpl = await getTemplateContent(user.id, template);
+    const tpl = await getTemplateContent(org.id, template);
     if (tpl) {
       initial.name = tpl.name;
       initial.subject = tpl.subject;
@@ -36,9 +36,9 @@ export default async function NewCampaignPage({
     | { source: string; headers: string[]; rows: Record<string, string>[] }
     | undefined;
   if (segment) {
-    const seg = await getSegment(user.id, segment);
+    const seg = await getSegment(org.id, segment);
     if (seg) {
-      const members = await listSegmentMembers(user.id, segment);
+      const members = await listSegmentMembers(org.id, segment);
       const STANDARD = ["email", "firstName", "lastName", "company", "country"];
       const extraKeys = new Set<string>();
       for (const m of members) {

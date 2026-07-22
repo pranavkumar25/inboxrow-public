@@ -23,7 +23,7 @@ import {
   Button,
   type IconType,
 } from "@/components/ui";
-import { requireUser } from "@/server/auth-helpers";
+import { requireOrg } from "@/server/auth-helpers";
 import { getSubscriber } from "@/server/audience";
 import { formatDate, relativeTime } from "@/lib/utils";
 
@@ -41,8 +41,8 @@ export default async function ContactDetailPage({
   params: Promise<{ id: string }>;
 }) {
   const { id } = await params;
-  const user = await requireUser();
-  const subscriber = await getSubscriber(user.id, id);
+  const { org } = await requireOrg();
+  const subscriber = await getSubscriber(org.id, id);
   if (!subscriber) notFound();
 
   const name =

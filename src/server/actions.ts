@@ -1,8 +1,8 @@
 "use server";
 
-import { cookies } from "next/headers";
+import { cookies, headers } from "next/headers";
 import { redirect } from "next/navigation";
-import { signIn, signOut } from "@/server/auth";
+import { auth } from "@/server/auth";
 import { prisma } from "@/server/db";
 import { requireAdmin } from "@/server/auth-helpers";
 import { IMPERSONATION_COOKIE } from "@/server/admin";
@@ -10,41 +10,40 @@ import { IMPERSONATION_COOKIE } from "@/server/admin";
 export async function signOutAction() {
   // Clear any active "view as" so it never leaks into the next sign-in.
   (await cookies()).delete(IMPERSONATION_COOKIE);
-  await signOut({ redirectTo: "/" });
+  await auth.api.signOut({ headers: await headers() });
+  redirect("/");
 }
 
 /**
- * Re-run Google consent to pick up a newly-added scope (e.g. script.deployments,
- * added for in-app authorize). `prompt: consent` on the provider forces the
- * screen; the signIn event persists the refreshed token + scope to the Account.
- * Redirects back to wherever the user was.
+ * Re-run the Google SENDING consent to (re)issue tokens or pick up a newly-added
+ * scope. This is the per-member connection flow (org's BYO or centralized OAuth
+ * client), not login — so it just bounces through the connect route.
  */
-export async function reconnectGoogleAction(formData: FormData) {
-  const redirectTo = String(formData.get("redirectTo") ?? "/dashboard");
-  await signIn("google", { redirectTo });
+export async function reconnectGoogleAction() {
+  redirect("/api/google/connect");
 }
 
-/** Admin-only: start viewing another workspace as that user. */
-export async function impersonateUserAction(formData: FormData) {
-  const admin = await requireAdmin();
-  const targetId = String(formData.get("userId") ?? "").trim();
+/** Platform-admin-only: start viewing another organization's workspace. */
+export async function impersonateOrgAction(formData: FormData) {
+  await requireAdmin();
+  const targetOrgId = String(formData.get("organizationId") ?? "").trim();
   const store = await cookies();
 
-  if (!targetId || targetId === admin.id) {
+  if (!targetOrgId) {
     store.delete(IMPERSONATION_COOKIE);
     redirect("/admin");
   }
 
-  const target = await prisma.user.findUnique({
-    where: { id: targetId },
+  const org = await prisma.organization.findUnique({
+    where: { id: targetOrgId },
     select: { id: true },
   });
-  if (!target) {
+  if (!org) {
     store.delete(IMPERSONATION_COOKIE);
     redirect("/admin");
   }
 
-  store.set(IMPERSONATION_COOKIE, target!.id, {
+  store.set(IMPERSONATION_COOKIE, org!.id, {
     httpOnly: true,
     sameSite: "lax",
     secure: process.env.NODE_ENV === "production",
@@ -53,7 +52,7 @@ export async function impersonateUserAction(formData: FormData) {
   redirect("/dashboard");
 }
 
-/** Stop viewing as another workspace and return to the admin's own account. */
+/** Stop viewing as another organization and return to the admin console. */
 export async function stopImpersonationAction() {
   (await cookies()).delete(IMPERSONATION_COOKIE);
   redirect("/admin");

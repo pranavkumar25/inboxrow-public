@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { auth } from "@/server/auth";
+import { getOrgContextForApi } from "@/server/auth-helpers";
 import { prisma } from "@/server/db";
 import { contactSchema, persistContacts } from "@/server/campaignContacts";
 
@@ -21,14 +21,14 @@ const bodySchema = z.object({
  * the campaign's Sheet and adding rows here would silently diverge from it.
  */
 export async function POST(req: Request, { params }: Ctx) {
-  const session = await auth();
-  if (!session?.user?.id) {
+  const ctx = await getOrgContextForApi();
+  if (!ctx) {
     return NextResponse.json({ error: "unauthorized" }, { status: 401 });
   }
 
   const { id } = await params;
   const campaign = await prisma.campaign.findFirst({
-    where: { id, userId: session.user.id },
+    where: { id, organizationId: ctx.org.id },
     select: { id: true, name: true, status: true, spreadsheetId: true },
   });
   if (!campaign) {
@@ -54,7 +54,7 @@ export async function POST(req: Request, { params }: Ctx) {
   }
 
   const added = await persistContacts(
-    session.user.id,
+    ctx.org.id,
     campaign.id,
     campaign.name,
     parsed.data.contacts,

@@ -1,4 +1,4 @@
-import { requireUser } from "@/server/auth-helpers";
+import { requireOrg } from "@/server/auth-helpers";
 import { getAccountInfo } from "@/server/settings";
 import { formatDate } from "@/lib/utils";
 import { Card, SectionTitle, Avatar, Badge } from "@/components/ui";
@@ -6,7 +6,7 @@ import { Card, SectionTitle, Avatar, Badge } from "@/components/ui";
 export const dynamic = "force-dynamic";
 
 export default async function AccountSettingsPage() {
-  const user = await requireUser();
+  const { user } = await requireOrg();
   const account = await getAccountInfo(user.id);
   const name = user.name ?? "";
   const email = user.email ?? "";

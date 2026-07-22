@@ -1,10 +1,9 @@
 /**
- * Idempotent demo-data seed. Mirrors the old src/data/* sample content so the
- * Audience / Templates / Reports pages look alive after the move to real DB
- * queries. Run with: pnpm db:seed
+ * Idempotent demo-data seed. Seeds each ORGANIZATION (the tenant) with sample
+ * audience / segments / templates so those pages look alive. Run: pnpm db:seed
  *
  * Safe to re-run: tags & subscribers upsert by unique key; segments & templates
- * are only created when the user has none yet.
+ * are only created when the org has none yet.
  */
 import { PrismaClient } from "@prisma/client";
 
@@ -18,7 +17,7 @@ const now = Date.now();
 
 const FIRST = ["Ada","Liam","Maya","Noah","Priya","Ethan","Sofia","Kai","Elena","Omar","Hana","Lucas","Aria","Diego","Mei","Jonas","Zara","Theo","Ines","Marcus","Yuki","Pablo","Nina","Sam"];
 const LAST = ["Lovelace","Carter","Singh","Bennett","Patel","Morales","Rossi","Tanaka","Vasquez","Haddad","Kim","Müller","Novak","Costa","Chen","Berg","Ahmed","Laurent","Silva","Reed","Sato","Gómez","Petrov","Lee"];
-const COMPANIES = ["Northwind","Acme Co","Pickcel","Lumen Labs","Vertex","Brightside","Caldera","Monogram","Helio","Tidal","Forge","Onyx"];
+const COMPANIES = ["Northwind","Acme Co","Lumen Labs","Vertex","Brightside","Caldera","Monogram","Helio","Tidal","Forge","Onyx"];
 const COUNTRIES = ["United States","United Kingdom","India","Germany","Canada","Spain","Japan","Brazil","France","Australia"];
 const SOURCES = ["Signup form","CSV import","API","Landing page","Checkout","Webinar"];
 const TAG_POOL = ["VIP","Newsletter","Trial","Customer","Lead","Webinar","Beta","Churned"];
@@ -55,14 +54,14 @@ const TEMPLATES = [
   { name: "We Miss You", category: "Promotion", description: "Win-back with incentive", usageCount: 41, gradient: "from-cyan-500 to-blue-500" },
 ];
 
-async function seedUser(user) {
-  const userId = user.id;
+async function seedOrg(org) {
+  const organizationId = org.id;
 
   // Tags
   for (const t of TAGS) {
     await prisma.tag.upsert({
-      where: { userId_name: { userId, name: t.name } },
-      create: { userId, name: t.name, tone: t.tone },
+      where: { organizationId_name: { organizationId, name: t.name } },
+      create: { organizationId, name: t.name, tone: t.tone },
       update: { tone: t.tone },
     });
   }
@@ -79,14 +78,14 @@ async function seedUser(user) {
     const email = `${first.toLowerCase()}.${last.toLowerCase()}@${company.toLowerCase().replace(/[^a-z]/g, "")}.com`;
     const tagNames = [TAG_POOL[i % TAG_POOL.length], ...(i % 3 === 0 ? [TAG_POOL[(i + 3) % TAG_POOL.length]] : [])];
     const tagConnect = tagNames.map((name) => ({
-      where: { userId_name: { userId, name } },
-      create: { userId, name },
+      where: { organizationId_name: { organizationId, name } },
+      create: { organizationId, name },
     }));
 
     await prisma.subscriber.upsert({
-      where: { userId_email: { userId, email } },
+      where: { organizationId_email: { organizationId, email } },
       create: {
-        userId, email, firstName: first, lastName: last, company,
+        organizationId, email, firstName: first, lastName: last, company,
         country: COUNTRIES[i % COUNTRIES.length], status, rating, opens, clicks,
         source: SOURCES[i % SOURCES.length],
         subscribedAt: new Date(now - (((i * 13) % 180) + 2) * DAY),
@@ -100,19 +99,19 @@ async function seedUser(user) {
     });
   }
 
-  if ((await prisma.segment.count({ where: { userId } })) === 0) {
+  if ((await prisma.segment.count({ where: { organizationId } })) === 0) {
     for (const s of SEGMENTS) {
       await prisma.segment.create({
-        data: { userId, name: s.name, description: s.description, match: s.match, conditions: s.conditions },
+        data: { organizationId, name: s.name, description: s.description, match: s.match, conditions: s.conditions },
       });
     }
   }
 
-  if ((await prisma.template.count({ where: { userId } })) === 0) {
+  if ((await prisma.template.count({ where: { organizationId } })) === 0) {
     for (const t of TEMPLATES) {
       await prisma.template.create({
         data: {
-          userId, name: t.name, category: t.category, description: t.description,
+          organizationId, name: t.name, category: t.category, description: t.description,
           subject: `${t.name} — your update`,
           bodyHtml: `<h1>${t.name}</h1><p>Hi {{firstName}},</p><p>${t.description}.</p>`,
           gradient: t.gradient, usageCount: t.usageCount,
@@ -120,18 +119,17 @@ async function seedUser(user) {
       });
     }
   }
-
 }
 
 async function main() {
-  const users = await prisma.user.findMany({ select: { id: true, email: true } });
-  if (users.length === 0) {
-    console.log("No users found — sign in once, then re-run the seed.");
+  const orgs = await prisma.organization.findMany({ select: { id: true, name: true } });
+  if (orgs.length === 0) {
+    console.log("No organizations found — sign up and create an organization, then re-run the seed.");
     return;
   }
-  for (const user of users) {
-    await seedUser(user);
-    console.log(`Seeded demo data for ${user.email ?? user.id}`);
+  for (const org of orgs) {
+    await seedOrg(org);
+    console.log(`Seeded demo data for ${org.name ?? org.id}`);
   }
 }
 

@@ -6,14 +6,14 @@ import {
   Banner,
 } from "@/components/ui";
 import { formatNumber } from "@/lib/utils";
-import { requireUser } from "@/server/auth-helpers";
+import { requireOrg } from "@/server/auth-helpers";
 import { getUsageStats } from "@/server/settings";
 
 export const dynamic = "force-dynamic";
 
 export default async function BillingSettingsPage() {
-  const user = await requireUser();
-  const usage = await getUsageStats(user.id);
+  const { org } = await requireOrg();
+  const usage = await getUsageStats(org.id);
 
   return (
     <div className="max-w-3xl space-y-6">

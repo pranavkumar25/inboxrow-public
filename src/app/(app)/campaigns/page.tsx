@@ -1,5 +1,5 @@
 import { PlusIcon, PaperAirplaneIcon } from "@heroicons/react/24/outline";
-import { requireUser } from "@/server/auth-helpers";
+import { requireOrg } from "@/server/auth-helpers";
 import { prisma } from "@/server/db";
 import {
   ButtonLink,
@@ -13,17 +13,17 @@ import { CampaignsTable, type CampaignRow } from "./CampaignsTable";
 export const dynamic = "force-dynamic";
 
 export default async function CampaignsPage() {
-  const user = await requireUser();
+  const { org } = await requireOrg();
   const [campaigns, statusGroups] = await Promise.all([
     prisma.campaign.findMany({
-      where: { userId: user.id },
+      where: { organizationId: org.id },
       orderBy: { createdAt: "desc" },
       include: { _count: { select: { contacts: true } } },
     }),
     // One grouped query feeds every campaign's Row meter.
     prisma.contact.groupBy({
       by: ["campaignId", "status"],
-      where: { campaign: { userId: user.id } },
+      where: { campaign: { organizationId: org.id } },
       _count: { _all: true },
     }),
   ]);

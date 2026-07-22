@@ -6,12 +6,12 @@ import { TERMINAL_STATUSES } from "@/server/sendState";
 
 /** Reflect an event onto the audience row, never blocking the caller. */
 function syncAudience(
-  userId: string | undefined,
+  organizationId: string | undefined,
   email: string | undefined,
   type: "OPEN" | "CLICK" | "SENT" | "REPLY" | "FAILED" | "BOUNCE",
 ): Promise<void> {
-  if (!userId || !email) return Promise.resolve();
-  return recordAudienceEngagement({ userId, email, type }).catch(() => {});
+  if (!organizationId || !email) return Promise.resolve();
+  return recordAudienceEngagement({ organizationId, email, type }).catch(() => {});
 }
 
 const RANK: Record<string, number> = { QUEUED: 0, SENT: 1, OPENED: 2, CLICKED: 3 };
@@ -27,7 +27,7 @@ export async function recordTrackingEvent(opts: {
 }) {
   const contact = await prisma.contact.findFirst({
     where: { id: opts.contactId, campaignId: opts.campaignId },
-    include: { campaign: { select: { userId: true } } },
+    include: { campaign: { select: { organizationId: true } } },
   });
   if (!contact) return;
 
@@ -45,7 +45,7 @@ export async function recordTrackingEvent(opts: {
 
   // Ping any open dashboard to refresh instantly (fire-and-forget).
   void broadcastCampaignChange(opts.campaignId);
-  await syncAudience(contact.campaign.userId, contact.email, opts.type);
+  await syncAudience(contact.campaign.organizationId, contact.email, opts.type);
 
   if (TERMINAL.includes(contact.status)) return;
   const target: ContactStatus = opts.type === "OPEN" ? "OPENED" : "CLICKED";
@@ -96,11 +96,11 @@ export async function recordIngestEvent(body: {
   if (!body.contactId) return;
   const contact = await prisma.contact.findFirst({
     where: { id: body.contactId, campaignId: body.campaignId },
-    include: { campaign: { select: { userId: true } } },
+    include: { campaign: { select: { organizationId: true } } },
   });
   if (!contact) return;
 
-  await syncAudience(contact.campaign.userId, contact.email, body.type);
+  await syncAudience(contact.campaign.organizationId, contact.email, body.type);
 
   // Every result releases the in-flight send claim.
   const release = { claimedAt: null };

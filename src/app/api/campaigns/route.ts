@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { auth } from "@/server/auth";
+import { getOrgContextForApi } from "@/server/auth-helpers";
 import { prisma } from "@/server/db";
 import { contactSchema, persistContacts } from "@/server/campaignContacts";
 
@@ -43,12 +43,12 @@ function describeIssues(error: z.ZodError): string {
 }
 
 export async function GET() {
-  const session = await auth();
-  if (!session?.user?.id) {
+  const ctx = await getOrgContextForApi();
+  if (!ctx) {
     return NextResponse.json({ error: "unauthorized" }, { status: 401 });
   }
   const campaigns = await prisma.campaign.findMany({
-    where: { userId: session.user.id },
+    where: { organizationId: ctx.org.id },
     orderBy: { createdAt: "desc" },
     include: { _count: { select: { contacts: true } } },
   });
@@ -56,8 +56,8 @@ export async function GET() {
 }
 
 export async function POST(req: Request) {
-  const session = await auth();
-  if (!session?.user?.id) {
+  const ctx = await getOrgContextForApi();
+  if (!ctx) {
     return NextResponse.json({ error: "unauthorized" }, { status: 401 });
   }
 
@@ -75,7 +75,10 @@ export async function POST(req: Request) {
 
   const campaign = await prisma.campaign.create({
     data: {
-      userId: session.user.id,
+      organizationId: ctx.org.id,
+      // The creating member owns the send: the campaign provisions + sends under
+      // their connected Google account, on their own Gmail quota.
+      createdById: ctx.user.id,
       name: d.name,
       subject: d.subject,
       bodyHtml: d.bodyHtml,
@@ -103,7 +106,7 @@ export async function POST(req: Request) {
   // per-recipient import carries each contact's rendered HTML and would blow
   // past Vercel's 4.5 MB request-body cap in one payload. `contacts` here is
   // whatever fit in the first batch — often none.
-  await persistContacts(session.user.id, campaign.id, d.name, d.contacts);
+  await persistContacts(ctx.org.id, campaign.id, d.name, d.contacts);
 
   const created = await prisma.campaign.findUniqueOrThrow({
     where: { id: campaign.id },

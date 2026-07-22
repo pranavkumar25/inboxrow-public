@@ -3,7 +3,7 @@ import {
   ExclamationTriangleIcon,
   GlobeAltIcon,
 } from "@heroicons/react/24/outline";
-import { requireUser } from "@/server/auth-helpers";
+import { requireOrg } from "@/server/auth-helpers";
 import { configHealth } from "@/server/config";
 import {
   Card,
@@ -17,7 +17,7 @@ import {
 export const dynamic = "force-dynamic";
 
 export default async function DomainsSettingsPage() {
-  await requireUser();
+  await requireOrg();
   const health = configHealth();
 
   const checks = [

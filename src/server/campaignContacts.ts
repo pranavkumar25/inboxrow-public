@@ -43,7 +43,7 @@ export function dedupe(contacts: ContactInput[]): ContactInput[] {
  * Returns how many rows were newly inserted.
  */
 export async function persistContacts(
-  userId: string,
+  organizationId: string,
   campaignId: string,
   source: string,
   contacts: ContactInput[],
@@ -69,7 +69,7 @@ export async function persistContacts(
   // can re-sync.
   try {
     await upsertAudienceFromContacts(
-      userId,
+      organizationId,
       source,
       rows.map((c) => ({
         email: c.email,

@@ -52,9 +52,9 @@ export function toSubscriberView(s: SubscriberWithTags): Subscriber {
   };
 }
 
-export async function listSubscribers(userId: string): Promise<Subscriber[]> {
+export async function listSubscribers(organizationId: string): Promise<Subscriber[]> {
   const rows = await prisma.subscriber.findMany({
-    where: { userId },
+    where: { organizationId },
     include: { tags: { select: { name: true } } },
     orderBy: { createdAt: "desc" },
   });
@@ -62,30 +62,30 @@ export async function listSubscribers(userId: string): Promise<Subscriber[]> {
 }
 
 export async function getSubscriber(
-  userId: string,
+  organizationId: string,
   id: string,
 ): Promise<Subscriber | null> {
   const row = await prisma.subscriber.findFirst({
-    where: { id, userId },
+    where: { id, organizationId },
     include: { tags: { select: { name: true } } },
   });
   return row ? toSubscriberView(row) : null;
 }
 
-export async function audienceStats(userId: string): Promise<AudienceStats> {
+export async function audienceStats(organizationId: string): Promise<AudienceStats> {
   const [grouped, totals, recent] = await Promise.all([
     prisma.subscriber.groupBy({
       by: ["status"],
-      where: { userId },
+      where: { organizationId },
       _count: { _all: true },
     }),
     prisma.subscriber.aggregate({
-      where: { userId },
+      where: { organizationId },
       _count: { _all: true },
       _sum: { opens: true, clicks: true },
     }),
     prisma.subscriber.count({
-      where: { userId, subscribedAt: { gte: new Date(Date.now() - 30 * DAY) } },
+      where: { organizationId, subscribedAt: { gte: new Date(Date.now() - 30 * DAY) } },
     }),
   ]);
 
@@ -111,9 +111,9 @@ export async function audienceStats(userId: string): Promise<AudienceStats> {
 }
 
 // ─── Tags ───────────────────────────────────────────────────────────────
-export async function listTags(userId: string): Promise<TagItem[]> {
+export async function listTags(organizationId: string): Promise<TagItem[]> {
   const rows = await prisma.tag.findMany({
-    where: { userId },
+    where: { organizationId },
     include: { _count: { select: { subscribers: true } } },
     orderBy: { createdAt: "asc" },
   });
@@ -185,36 +185,36 @@ function conditionToWhere(
 }
 
 export function segmentWhere(
-  userId: string,
+  organizationId: string,
   match: "all" | "any",
   conditions: SegmentCondition[],
 ): Prisma.SubscriberWhereInput {
   const clauses = conditions
     .map(conditionToWhere)
     .filter((w): w is Prisma.SubscriberWhereInput => w !== null);
-  if (clauses.length === 0) return { userId };
-  return match === "any" ? { userId, OR: clauses } : { userId, AND: clauses };
+  if (clauses.length === 0) return { organizationId };
+  return match === "any" ? { organizationId, OR: clauses } : { organizationId, AND: clauses };
 }
 
 export async function evaluateSegmentCount(
-  userId: string,
+  organizationId: string,
   match: "all" | "any",
   conditions: SegmentCondition[],
 ): Promise<number> {
   return prisma.subscriber.count({
-    where: segmentWhere(userId, match, conditions),
+    where: segmentWhere(organizationId, match, conditions),
   });
 }
 
-export async function listSegments(userId: string): Promise<Segment[]> {
+export async function listSegments(organizationId: string): Promise<Segment[]> {
   const rows = await prisma.segment.findMany({
-    where: { userId },
+    where: { organizationId },
     orderBy: { createdAt: "desc" },
   });
   const counts = await Promise.all(
     rows.map((r) =>
       evaluateSegmentCount(
-        userId,
+        organizationId,
         r.match === "ANY" ? "any" : "all",
         (r.conditions as SegmentCondition[] | null) ?? [],
       ),
@@ -231,16 +231,16 @@ export async function listSegments(userId: string): Promise<Segment[]> {
   }));
 }
 
-/** One segment (scoped to the user) with its live matching count. */
+/** One segment (scoped to the org) with its live matching count. */
 export async function getSegment(
-  userId: string,
+  organizationId: string,
   id: string,
 ): Promise<Segment | null> {
-  const r = await prisma.segment.findFirst({ where: { id, userId } });
+  const r = await prisma.segment.findFirst({ where: { id, organizationId } });
   if (!r) return null;
   const match = r.match === "ANY" ? "any" : "all";
   const conditions = (r.conditions as SegmentCondition[] | null) ?? [];
-  const count = await evaluateSegmentCount(userId, match, conditions);
+  const count = await evaluateSegmentCount(organizationId, match, conditions);
   return {
     id: r.id,
     name: r.name,
@@ -254,15 +254,15 @@ export async function getSegment(
 
 /** The subscribers currently matching a segment's conditions. */
 export async function listSegmentMembers(
-  userId: string,
+  organizationId: string,
   id: string,
 ): Promise<Subscriber[]> {
-  const seg = await prisma.segment.findFirst({ where: { id, userId } });
+  const seg = await prisma.segment.findFirst({ where: { id, organizationId } });
   if (!seg) return [];
   const match = seg.match === "ANY" ? "any" : "all";
   const conditions = (seg.conditions as SegmentCondition[] | null) ?? [];
   const rows = await prisma.subscriber.findMany({
-    where: segmentWhere(userId, match, conditions),
+    where: segmentWhere(organizationId, match, conditions),
     include: { tags: { select: { name: true } } },
     orderBy: { createdAt: "desc" },
   });
@@ -295,12 +295,12 @@ function cleanFields(
 }
 
 /**
- * Create or update a subscriber by (userId, email), optionally attaching a tag.
+ * Create or update a subscriber by (organizationId, email), optionally attaching a tag.
  * Returns whether the row was newly created. Shared by CSV import and the
  * public form-submission endpoint so the dedupe/tagging rules never drift.
  */
 export async function upsertSubscriber(
-  userId: string,
+  organizationId: string,
   input: SubscriberInput,
   tagName?: string | null,
 ): Promise<{ created: boolean }> {
@@ -310,8 +310,8 @@ export async function upsertSubscriber(
   const tagConnect = tagName?.trim()
     ? {
         connectOrCreate: {
-          where: { userId_name: { userId, name: tagName.trim() } },
-          create: { userId, name: tagName.trim() },
+          where: { organizationId_name: { organizationId, name: tagName.trim() } },
+          create: { organizationId, name: tagName.trim() },
         },
       }
     : undefined;
@@ -320,7 +320,7 @@ export async function upsertSubscriber(
   const hasIncomingFields = Object.keys(incomingFields).length > 0;
 
   const existing = await prisma.subscriber.findUnique({
-    where: { userId_email: { userId, email } },
+    where: { organizationId_email: { organizationId, email } },
     select: { id: true, fields: true },
   });
 
@@ -346,7 +346,7 @@ export async function upsertSubscriber(
 
   await prisma.subscriber.create({
     data: {
-      userId,
+      organizationId,
       email,
       firstName: input.firstName ?? null,
       lastName: input.lastName ?? null,
@@ -450,12 +450,12 @@ type PersonAgg = {
  * one-time backfill to clear demo/seed data, off for routine re-syncs.
  */
 export async function syncAudienceFromCampaigns(
-  userId: string,
+  organizationId: string,
   opts: { prune?: boolean } = {},
 ): Promise<{ upserted: number; removed: number }> {
   const [contacts, engagement, campaigns] = await Promise.all([
     prisma.contact.findMany({
-      where: { campaign: { userId } },
+      where: { campaign: { organizationId } },
       select: {
         id: true,
         email: true,
@@ -471,7 +471,7 @@ export async function syncAudienceFromCampaigns(
     prisma.event.groupBy({
       by: ["contactId", "type"],
       where: {
-        campaign: { userId },
+        campaign: { organizationId },
         type: { in: ["OPEN", "CLICK"] },
         contactId: { not: null },
       },
@@ -479,7 +479,7 @@ export async function syncAudienceFromCampaigns(
       _max: { createdAt: true },
     }),
     prisma.campaign.findMany({
-      where: { userId },
+      where: { organizationId },
       select: { id: true, name: true },
     }),
   ]);
@@ -549,7 +549,7 @@ export async function syncAudienceFromCampaigns(
   // unsubscribe instead of clobbering them.
   const existing = emails.length
     ? await prisma.subscriber.findMany({
-        where: { userId, email: { in: emails } },
+        where: { organizationId, email: { in: emails } },
         select: { email: true, fields: true, status: true },
       })
     : [];
@@ -575,9 +575,9 @@ export async function syncAudienceFromCampaigns(
             : Prisma.JsonNull;
         return prisma.subscriber
           .upsert({
-            where: { userId_email: { userId, email } },
+            where: { organizationId_email: { organizationId, email } },
             create: {
-              userId,
+              organizationId,
               email,
               firstName: p.firstName || null,
               lastName: p.lastName || null,
@@ -614,7 +614,7 @@ export async function syncAudienceFromCampaigns(
   let removed = 0;
   if (opts.prune && emails.length) {
     const res = await prisma.subscriber.deleteMany({
-      where: { userId, email: { notIn: emails } },
+      where: { organizationId, email: { notIn: emails } },
     });
     removed = res.count;
   }
@@ -627,7 +627,7 @@ export async function syncAudienceFromCampaigns(
  * (before any send). Best-effort; called from the campaign-create path.
  */
 export async function upsertAudienceFromContacts(
-  userId: string,
+  organizationId: string,
   source: string,
   contacts: {
     email: string;
@@ -643,7 +643,7 @@ export async function upsertAudienceFromContacts(
   if (rows.length === 0) return;
 
   const existing = await prisma.subscriber.findMany({
-    where: { userId, email: { in: rows.map((r) => r.email) } },
+    where: { organizationId, email: { in: rows.map((r) => r.email) } },
     select: { email: true, fields: true },
   });
   const existingByEmail = new Map(existing.map((e) => [e.email, e]));
@@ -663,9 +663,9 @@ export async function upsertAudienceFromContacts(
             ? (merged as Prisma.InputJsonValue)
             : Prisma.JsonNull;
         return prisma.subscriber.upsert({
-          where: { userId_email: { userId, email: c.email } },
+          where: { organizationId_email: { organizationId, email: c.email } },
           create: {
-            userId,
+            organizationId,
             email: c.email,
             firstName: c.firstName ?? null,
             lastName: c.lastName ?? null,
@@ -693,14 +693,14 @@ export async function upsertAudienceFromContacts(
  * into the caller's response path.
  */
 export async function recordAudienceEngagement(input: {
-  userId: string;
+  organizationId: string;
   email: string;
   type: "OPEN" | "CLICK" | "SENT" | "REPLY" | "FAILED" | "BOUNCE";
 }): Promise<void> {
   const email = input.email.trim().toLowerCase();
   if (!email) return;
   const sub = await prisma.subscriber.findUnique({
-    where: { userId_email: { userId: input.userId, email } },
+    where: { organizationId_email: { organizationId: input.organizationId, email } },
     select: { id: true, status: true, opens: true, clicks: true },
   });
   if (!sub) return; // creation is owned by the backfill / campaign-create hook

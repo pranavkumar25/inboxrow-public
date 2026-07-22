@@ -1,5 +1,5 @@
 import { type Auth, type script_v1 } from "googleapis";
-import { scriptClient, getGoogleClientForUser } from "@/server/google/client";
+import { scriptClient, getSendingClientForCampaign } from "@/server/google/client";
 import { APPS_SCRIPT_CODE, APPS_SCRIPT_MANIFEST } from "@/server/google/appsScriptSource";
 import { prisma } from "@/server/db";
 
@@ -59,18 +59,18 @@ function webAppUrl(deployment: script_v1.Schema$Deployment): string | null {
  * popup without re-provisioning. Ownership must be checked by the caller.
  */
 export async function ensureAuthorizerUrl(
-  userId: string,
+  orgId: string,
   campaignId: string,
 ): Promise<string> {
   const campaign = await prisma.campaign.findFirst({
-    where: { id: campaignId, userId },
+    where: { id: campaignId, organizationId: orgId },
     select: { scriptWebAppUrl: true, scriptId: true },
   });
   if (!campaign) throw new Error("Campaign not found");
   if (campaign.scriptWebAppUrl) return campaign.scriptWebAppUrl;
   if (!campaign.scriptId) throw new Error("Campaign is not provisioned yet");
 
-  const auth: Auth.OAuth2Client = await getGoogleClientForUser(userId);
+  const auth: Auth.OAuth2Client = await getSendingClientForCampaign(campaignId);
   const script = scriptClient(auth);
 
   // Campaigns provisioned before the popup existed have a script without doGet

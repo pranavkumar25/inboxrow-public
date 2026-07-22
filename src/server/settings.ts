@@ -6,12 +6,12 @@ export type UsageStats = {
   campaigns: number;
 };
 
-/** Real, DB-backed usage for the account — no fabricated plan or limits. */
-export async function getUsageStats(userId: string): Promise<UsageStats> {
+/** Real, DB-backed usage for the org — no fabricated plan or limits. */
+export async function getUsageStats(organizationId: string): Promise<UsageStats> {
   const [emailsSent, subscribers, campaigns] = await Promise.all([
-    prisma.event.count({ where: { type: "SENT", campaign: { userId } } }),
-    prisma.subscriber.count({ where: { userId } }),
-    prisma.campaign.count({ where: { userId } }),
+    prisma.event.count({ where: { type: "SENT", campaign: { organizationId } } }),
+    prisma.subscriber.count({ where: { organizationId } }),
+    prisma.campaign.count({ where: { organizationId } }),
   ]);
   return { emailsSent, subscribers, campaigns };
 }
@@ -36,7 +36,7 @@ export async function getAccountInfo(userId: string): Promise<AccountInfo | null
       email: true,
       image: true,
       createdAt: true,
-      accounts: { where: { provider: "google" }, select: { id: true }, take: 1 },
+      accounts: { where: { providerId: "google" }, select: { id: true }, take: 1 },
     },
   });
   if (!user) return null;

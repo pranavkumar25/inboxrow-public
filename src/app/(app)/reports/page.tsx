@@ -20,15 +20,15 @@ import {
   Progress,
 } from "@/components/ui";
 import { compactNumber, formatNumber } from "@/lib/utils";
-import { requireUser } from "@/server/auth-helpers";
+import { requireOrg } from "@/server/auth-helpers";
 import { getReport } from "@/server/reports";
 import { EngagementChart, AudienceGrowthChart } from "./ReportsCharts";
 
 export const dynamic = "force-dynamic";
 
 export default async function ReportsPage() {
-  const user = await requireUser();
-  const report = await getReport(user.id);
+  const { org } = await requireOrg();
+  const report = await getReport(org.id);
   const {
     totals,
     engagementSeries,

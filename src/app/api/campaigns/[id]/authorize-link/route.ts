@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { auth } from "@/server/auth";
+import { getOrgContextForApi } from "@/server/auth-helpers";
 import { prisma } from "@/server/db";
 import { ensureAuthorizerUrl } from "@/server/google/authorizer";
 
@@ -11,13 +11,13 @@ type Ctx = { params: Promise<{ id: string }> };
  * so the sender grants Gmail access without leaving the app.
  */
 export async function POST(_req: Request, { params }: Ctx) {
-  const session = await auth();
-  if (!session?.user?.id) {
+  const ctx = await getOrgContextForApi();
+  if (!ctx) {
     return NextResponse.json({ error: "unauthorized" }, { status: 401 });
   }
   const { id } = await params;
   const campaign = await prisma.campaign.findFirst({
-    where: { id, userId: session.user.id },
+    where: { id, organizationId: ctx.org.id },
     select: { id: true, scriptId: true },
   });
   if (!campaign) {
@@ -28,7 +28,7 @@ export async function POST(_req: Request, { params }: Ctx) {
   }
 
   try {
-    const url = await ensureAuthorizerUrl(session.user.id, id);
+    const url = await ensureAuthorizerUrl(ctx.org.id, id);
     return NextResponse.json({ url });
   } catch (e) {
     const err = e as { status?: number; code?: number | string; message?: string };

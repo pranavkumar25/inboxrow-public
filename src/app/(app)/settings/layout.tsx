@@ -3,6 +3,7 @@ import { Tabs, type TabItem } from "@/components/layout/Tabs";
 
 const TABS: TabItem[] = [
   { label: "Account", href: "/settings", exact: true },
+  { label: "Google", href: "/settings/google" },
   { label: "Sending domains", href: "/settings/domains" },
   { label: "API keys", href: "/settings/api" },
   { label: "Team", href: "/settings/team" },

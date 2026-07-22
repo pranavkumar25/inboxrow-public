@@ -1,9 +1,9 @@
 import { prisma } from "@/server/db";
 import type { Template } from "@/data/templates";
 
-export async function listTemplates(userId: string): Promise<Template[]> {
+export async function listTemplates(organizationId: string): Promise<Template[]> {
   const rows = await prisma.template.findMany({
-    where: { userId },
+    where: { organizationId },
     orderBy: { updatedAt: "desc" },
   });
   return rows.map((t) => ({
@@ -26,11 +26,11 @@ export type TemplateContent = {
 
 /** Full content for prefilling the campaign composer. */
 export async function getTemplateContent(
-  userId: string,
+  organizationId: string,
   id: string,
 ): Promise<TemplateContent | null> {
   const t = await prisma.template.findFirst({
-    where: { id, userId },
+    where: { id, organizationId },
     select: { id: true, name: true, subject: true, bodyHtml: true },
   });
   return t;

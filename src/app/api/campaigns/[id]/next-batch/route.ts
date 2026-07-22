@@ -73,7 +73,13 @@ export async function GET(req: Request, { params }: Ctx) {
     prisma.event.count({
       where: {
         type: "SENT",
-        campaign: { userId: campaign.userId },
+        // The per-Gmail-account daily cap: sum sends across every campaign owned
+        // by the SAME sender (createdById = the Google account that sends), since
+        // that mailbox's quota is shared across their campaigns. Different
+        // members of the same org each have their own independent quota.
+        campaign: campaign.createdById
+          ? { createdById: campaign.createdById }
+          : { id },
         createdAt: { gte: dayStart },
       },
     }),

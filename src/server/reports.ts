@@ -46,9 +46,9 @@ function emptyReport(): ReportData {
   };
 }
 
-export async function getReport(userId: string): Promise<ReportData> {
+export async function getReport(organizationId: string): Promise<ReportData> {
   const campaigns = await prisma.campaign.findMany({
-    where: { userId },
+    where: { organizationId },
     select: { id: true, name: true },
   });
   const ids = campaigns.map((c) => c.id);
@@ -125,17 +125,17 @@ export async function getReport(userId: string): Promise<ReportData> {
         ),
     prisma.subscriber.groupBy({
       by: ["country"],
-      where: { userId },
+      where: { organizationId },
       _count: { _all: true },
     }),
     prisma.subscriber.groupBy({
       by: ["status"],
-      where: { userId },
+      where: { organizationId },
       _count: { _all: true },
     }),
-    prisma.subscriber.count({ where: { userId } }),
+    prisma.subscriber.count({ where: { organizationId } }),
     prisma.subscriber.findMany({
-      where: { userId, subscribedAt: { gte: sinceDate } },
+      where: { organizationId, subscribedAt: { gte: sinceDate } },
       select: { subscribedAt: true },
     }),
   ]);

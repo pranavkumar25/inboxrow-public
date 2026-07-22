@@ -1,13 +1,12 @@
 import {
-  ShieldCheckIcon,
   EyeIcon,
   UsersIcon,
   PaperAirplaneIcon,
+  BuildingOffice2Icon,
 } from "@heroicons/react/24/outline";
-import { requireAdmin, getAuthContext } from "@/server/auth-helpers";
+import { requireAdmin, getOrgContext } from "@/server/auth-helpers";
 import { prisma } from "@/server/db";
-import { isAdminEmail } from "@/server/admin";
-import { impersonateUserAction } from "@/server/actions";
+import { impersonateOrgAction } from "@/server/actions";
 import {
   PageHeader,
   Card,
@@ -20,17 +19,19 @@ import {
 export const dynamic = "force-dynamic";
 
 export default async function AdminPage() {
-  const admin = await requireAdmin();
-  const { isImpersonating, effectiveUser } = await getAuthContext();
+  await requireAdmin();
+  const ctx = await getOrgContext();
+  const isImpersonating = ctx?.isImpersonating ?? false;
 
-  const users = await prisma.user.findMany({
+  const orgs = await prisma.organization.findMany({
     orderBy: { createdAt: "asc" },
     select: {
       id: true,
       name: true,
-      email: true,
+      slug: true,
       createdAt: true,
-      _count: { select: { campaigns: true, subscribers: true } },
+      googleClientId: true,
+      _count: { select: { members: true, campaigns: true, subscribers: true } },
     },
   });
 
@@ -38,73 +39,73 @@ export default async function AdminPage() {
     <div className="space-y-6">
       <PageHeader
         eyebrow="Admin"
-        title="Accounts"
-        subtitle="Open any workspace to view and manage it as that user. Access is granted by the ADMIN_EMAILS allowlist."
+        title="Organizations"
+        subtitle="Open any organization to view and manage it as a member. Access is granted by the ADMIN_EMAILS allowlist."
       />
 
       {isImpersonating && (
         <Banner
           icon={EyeIcon}
           tone="strong"
-          title={`You're viewing ${effectiveUser?.email ?? "another workspace"}`}
+          title={`You're viewing ${ctx?.org.name ?? "another organization"}`}
         >
-          Every page now shows that account. Use “Stop viewing” in the top bar to
-          return to your own.
+          Every page now shows that organization. Use “Stop viewing” in the top
+          bar to return to your own.
         </Banner>
       )}
 
       <Card className="overflow-hidden p-0">
         <div className="flex items-center gap-3 border-b border-line px-5 py-2.5">
-          <span className="eyebrow flex-1">Workspace</span>
-          <span className="eyebrow hidden w-40 sm:block">Activity</span>
+          <span className="eyebrow flex-1">Organization</span>
+          <span className="eyebrow hidden w-48 sm:block">Activity</span>
           <span className="eyebrow w-24 text-right">Action</span>
         </div>
 
         <div className="divide-y divide-line">
-          {users.map((u) => {
-            const isYou = u.id === admin.id;
-            const admined = isAdminEmail(u.email);
+          {orgs.map((o) => {
+            const isCurrent = ctx?.org.id === o.id;
             return (
               <div
-                key={u.id}
+                key={o.id}
                 className="group relative flex items-center gap-4 px-5 py-3.5"
               >
-                <Avatar name={u.email ?? u.name ?? "?"} />
+                <Avatar name={o.name} />
                 <div className="min-w-0 flex-1">
                   <div className="flex items-center gap-2">
                     <span className="truncate text-sm font-medium text-ink">
-                      {u.name ?? u.email ?? "Unknown"}
+                      {o.name}
                     </span>
-                    {admined && (
-                      <Badge tone="neutral">
-                        <ShieldCheckIcon className="h-3 w-3" strokeWidth={1.5} />
-                        Admin
-                      </Badge>
-                    )}
-                    {isYou && <Badge tone="neutral">You</Badge>}
+                    <Badge tone={o.googleClientId ? "success" : "neutral"}>
+                      {o.googleClientId ? "BYO Google" : "Centralized"}
+                    </Badge>
+                    {isCurrent && <Badge tone="neutral">Viewing</Badge>}
                   </div>
                   <div className="truncate font-mono text-xs text-faint">
-                    {u.email ?? "—"}
+                    {o.slug ?? o.id}
                   </div>
                 </div>
 
-                <div className="hidden w-40 items-center gap-4 font-mono text-xs text-muted tabular-nums sm:flex">
-                  <span className="inline-flex items-center gap-1">
-                    <PaperAirplaneIcon className="h-3.5 w-3.5 text-faint" strokeWidth={1.5} />
-                    {u._count.campaigns}
-                  </span>
+                <div className="hidden w-48 items-center gap-4 font-mono text-xs text-muted tabular-nums sm:flex">
                   <span className="inline-flex items-center gap-1">
                     <UsersIcon className="h-3.5 w-3.5 text-faint" strokeWidth={1.5} />
-                    {u._count.subscribers.toLocaleString()}
+                    {o._count.members}
+                  </span>
+                  <span className="inline-flex items-center gap-1">
+                    <PaperAirplaneIcon className="h-3.5 w-3.5 text-faint" strokeWidth={1.5} />
+                    {o._count.campaigns}
+                  </span>
+                  <span className="inline-flex items-center gap-1">
+                    <BuildingOffice2Icon className="h-3.5 w-3.5 text-faint" strokeWidth={1.5} />
+                    {o._count.subscribers.toLocaleString()}
                   </span>
                 </div>
 
                 <div className="w-24 text-right">
-                  {isYou ? (
+                  {isCurrent ? (
                     <span className="font-mono text-xs text-faint">current</span>
                   ) : (
-                    <form action={impersonateUserAction}>
-                      <input type="hidden" name="userId" value={u.id} />
+                    <form action={impersonateOrgAction}>
+                      <input type="hidden" name="organizationId" value={o.id} />
                       <Button type="submit" variant="secondary" size="sm">
                         <EyeIcon className="h-4 w-4" strokeWidth={1.5} />
                         View as
@@ -119,8 +120,8 @@ export default async function AdminPage() {
       </Card>
 
       <p className="font-mono text-micro leading-relaxed text-faint">
-        Grant admin by adding an email to ADMIN_EMAILS in the environment. A user
-        must sign in with Google at least once before they appear here.
+        Grant platform admin by adding an email to ADMIN_EMAILS in the
+        environment. Organizations appear here once created.
       </p>
     </div>
   );

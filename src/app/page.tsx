@@ -1,12 +1,15 @@
 import { redirect } from "next/navigation";
-import { ArrowRightIcon, StarIcon } from "@heroicons/react/24/outline";
-import { getSession, signIn } from "@/server/auth";
-import { buttonClass } from "@/components/ui";
+import { StarIcon } from "@heroicons/react/24/outline";
+import { getUser } from "@/server/auth-helpers";
+import { AuthForm } from "@/components/auth/AuthForm";
 import { Brand, Logo } from "@/components/layout/Brand";
 
 export default async function Home() {
-  const session = await getSession();
-  if (session?.user) redirect("/dashboard");
+  const user = await getUser();
+  if (user) redirect("/dashboard");
+  const googleEnabled = Boolean(
+    process.env.GOOGLE_CLIENT_ID && process.env.GOOGLE_CLIENT_SECRET,
+  );
 
   return (
     <main className="flex min-h-dvh flex-col lg:grid lg:grid-cols-[minmax(0,1fr)_minmax(0,1.05fr)]">
@@ -22,31 +25,12 @@ export default async function Home() {
             the inbox.
           </h1>
           <p className="mt-4 text-base leading-relaxed text-muted">
-            Send personalized campaigns and follow-up sequences from your own
-            Gmail — on your real deliverability and quota, never a third-party
-            relay.
+            Send personalized campaigns and follow-up sequences from your team's
+            own Gmail — on your real deliverability and quota, never a
+            third-party relay.
           </p>
 
-          <form
-            action={async () => {
-              "use server";
-              await signIn("google", { redirectTo: "/dashboard" });
-            }}
-            className="mt-9"
-          >
-            <button className={buttonClass("accent", "lg") + " group w-full"}>
-              Continue with Google
-              <ArrowRightIcon
-                className="h-4 w-4 transition-transform group-hover:translate-x-0.5"
-                strokeWidth={1.5}
-              />
-            </button>
-          </form>
-
-          <p className="mt-5 text-body leading-relaxed text-faint">
-            Continuing creates a campaign Sheet in your Drive. Gmail sending is
-            authorized once, separately, from inside that Sheet.
-          </p>
+          <AuthForm mode="signin" googleEnabled={googleEnabled} />
         </div>
       </div>
 

@@ -1,8 +1,8 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { auth } from "@/server/auth";
+import { getOrgContextForApi } from "@/server/auth-helpers";
 import { prisma } from "@/server/db";
-import { getGoogleClientForUser } from "@/server/google/client";
+import { getSendingClientForCampaign } from "@/server/google/client";
 import { updateConfigValue } from "@/server/google/sheetSync";
 
 type Ctx = { params: Promise<{ id: string }> };
@@ -13,13 +13,13 @@ const patchSchema = z.object({
 });
 
 export async function GET(_req: Request, { params }: Ctx) {
-  const session = await auth();
-  if (!session?.user?.id) {
+  const ctx = await getOrgContextForApi();
+  if (!ctx) {
     return NextResponse.json({ error: "unauthorized" }, { status: 401 });
   }
   const { id } = await params;
   const campaign = await prisma.campaign.findFirst({
-    where: { id, userId: session.user.id },
+    where: { id, organizationId: ctx.org.id },
     include: { steps: { orderBy: { stepOrder: "asc" } }, contacts: true },
   });
   if (!campaign) {
@@ -29,13 +29,13 @@ export async function GET(_req: Request, { params }: Ctx) {
 }
 
 export async function PATCH(req: Request, { params }: Ctx) {
-  const session = await auth();
-  if (!session?.user?.id) {
+  const ctx = await getOrgContextForApi();
+  if (!ctx) {
     return NextResponse.json({ error: "unauthorized" }, { status: 401 });
   }
   const { id } = await params;
   const existing = await prisma.campaign.findFirst({
-    where: { id, userId: session.user.id },
+    where: { id, organizationId: ctx.org.id },
     select: { id: true, spreadsheetId: true },
   });
   if (!existing) {
@@ -53,7 +53,7 @@ export async function PATCH(req: Request, { params }: Ctx) {
   // Mirror status to the Sheet's Config so the Apps Script pauses / resumes.
   if (parsed.data.status && existing.spreadsheetId) {
     try {
-      const client = await getGoogleClientForUser(session.user.id);
+      const client = await getSendingClientForCampaign(id);
       await updateConfigValue(
         client,
         existing.spreadsheetId,
@@ -69,13 +69,13 @@ export async function PATCH(req: Request, { params }: Ctx) {
 }
 
 export async function DELETE(_req: Request, { params }: Ctx) {
-  const session = await auth();
-  if (!session?.user?.id) {
+  const ctx = await getOrgContextForApi();
+  if (!ctx) {
     return NextResponse.json({ error: "unauthorized" }, { status: 401 });
   }
   const { id } = await params;
   const existing = await prisma.campaign.findFirst({
-    where: { id, userId: session.user.id },
+    where: { id, organizationId: ctx.org.id },
     select: { id: true },
   });
   if (!existing) {

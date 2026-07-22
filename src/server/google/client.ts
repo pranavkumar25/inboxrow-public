@@ -1,47 +1,93 @@
 import { google, type Auth } from "googleapis";
 import { prisma } from "@/server/db";
+import { encrypt, decrypt } from "@/server/crypto";
+import { getOrgOAuthClient, connectRedirectUri } from "@/server/google/credentials";
+
+/** Raised when the member who owns a campaign hasn't linked a Google account. */
+export class GoogleNotConnectedError extends Error {
+  constructor(
+    message = "This member hasn't connected a Google account for sending yet.",
+  ) {
+    super(message);
+    this.name = "GoogleNotConnectedError";
+  }
+}
 
 /**
- * Build an OAuth2 client for a signed-in user from their stored Google tokens,
- * with automatic refresh + write-back to the Account row.
+ * Build an OAuth2 client for one member's SENDING connection within an org.
+ *
+ * Credentials come from the org's OAuth client (BYO or centralized, see
+ * credentials.ts); tokens come from that member's GoogleSendingConnection row
+ * (stored AES-256-GCM encrypted). Rotated tokens are re-encrypted and written
+ * back so we never re-prompt. Because the bound Apps Script runs as this member
+ * and sends from their Gmail, every campaign provisioned with this client sends
+ * on that member's own daily quota.
  */
-export async function getGoogleClientForUser(
+export async function getSendingClient(
+  orgId: string,
   userId: string,
 ): Promise<Auth.OAuth2Client> {
-  const account = await prisma.account.findFirst({
-    where: { userId, provider: "google" },
+  const { clientId, clientSecret } = await getOrgOAuthClient(orgId);
+
+  const conn = await prisma.googleSendingConnection.findUnique({
+    where: { organizationId_userId: { organizationId: orgId, userId } },
   });
-  if (!account?.access_token) {
-    throw new Error("No linked Google account for this user");
+  if (!conn?.refreshToken && !conn?.accessToken) {
+    throw new GoogleNotConnectedError();
   }
 
   const oauth2 = new google.auth.OAuth2(
-    process.env.AUTH_GOOGLE_ID,
-    process.env.AUTH_GOOGLE_SECRET,
+    clientId,
+    clientSecret,
+    connectRedirectUri(),
   );
   oauth2.setCredentials({
-    access_token: account.access_token ?? undefined,
-    refresh_token: account.refresh_token ?? undefined,
-    expiry_date: account.expires_at ? account.expires_at * 1000 : undefined,
+    access_token: conn.accessToken ? decrypt(conn.accessToken) : undefined,
+    refresh_token: conn.refreshToken ? decrypt(conn.refreshToken) : undefined,
+    expiry_date: conn.expiresAt ? conn.expiresAt.getTime() : undefined,
   });
 
-  // Persist rotated tokens so we don't re-prompt the user.
+  // Persist rotated tokens (re-encrypted) so a refreshed access/refresh token
+  // survives to the next request.
   oauth2.on("tokens", async (tokens) => {
-    await prisma.account.update({
-      where: { id: account.id },
+    await prisma.googleSendingConnection.update({
+      where: { id: conn.id },
       data: {
-        access_token: tokens.access_token ?? account.access_token,
-        expires_at: tokens.expiry_date
-          ? Math.floor(tokens.expiry_date / 1000)
-          : account.expires_at,
+        ...(tokens.access_token
+          ? { accessToken: encrypt(tokens.access_token) }
+          : {}),
         ...(tokens.refresh_token
-          ? { refresh_token: tokens.refresh_token }
+          ? { refreshToken: encrypt(tokens.refresh_token) }
+          : {}),
+        ...(tokens.expiry_date
+          ? { expiresAt: new Date(tokens.expiry_date) }
           : {}),
       },
     });
   });
 
   return oauth2;
+}
+
+/**
+ * Resolve the sending client for a campaign from its owning member
+ * (campaign.createdById). Throws if the campaign has no assigned sender or that
+ * member hasn't connected Google.
+ */
+export async function getSendingClientForCampaign(
+  campaignId: string,
+): Promise<Auth.OAuth2Client> {
+  const campaign = await prisma.campaign.findUnique({
+    where: { id: campaignId },
+    select: { organizationId: true, createdById: true },
+  });
+  if (!campaign) throw new Error("Campaign not found");
+  if (!campaign.createdById) {
+    throw new GoogleNotConnectedError(
+      "This campaign has no assigned sender. Assign a member (with a connected Google account) before provisioning.",
+    );
+  }
+  return getSendingClient(campaign.organizationId, campaign.createdById);
 }
 
 export const driveClient = (auth: Auth.OAuth2Client) =>

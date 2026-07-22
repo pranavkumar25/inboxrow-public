@@ -15,7 +15,7 @@ import {
   CpuChipIcon,
   ArrowRightStartOnRectangleIcon,
 } from "@heroicons/react/24/outline";
-import { requireUser } from "@/server/auth-helpers";
+import { requireOrg } from "@/server/auth-helpers";
 import { prisma } from "@/server/db";
 import { configHealth } from "@/server/config";
 import { cn, formatNumber, pct } from "@/lib/utils";
@@ -45,7 +45,7 @@ export default async function CampaignDetail({
 }: {
   params: Promise<{ id: string }>;
 }) {
-  const user = await requireUser();
+  const { org } = await requireOrg();
   const { id } = await params;
 
   // Activity over the last 30 days, aggregated per day for the chart.
@@ -62,7 +62,7 @@ export default async function CampaignDetail({
     recentEvents,
   ] = await Promise.all([
     prisma.campaign.findFirst({
-      where: { id, userId: user.id },
+      where: { id, organizationId: org.id },
       include: { steps: { orderBy: { stepOrder: "asc" } } },
     }),
     prisma.contact.groupBy({

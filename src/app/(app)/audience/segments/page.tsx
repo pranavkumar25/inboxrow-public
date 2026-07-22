@@ -9,7 +9,7 @@ import {
   Tag,
 } from "@/components/ui";
 import { formatDate, formatNumber } from "@/lib/utils";
-import { requireUser } from "@/server/auth-helpers";
+import { requireOrg } from "@/server/auth-helpers";
 import { listSegments } from "@/server/audience";
 import { CreateSegmentButton } from "./CreateSegmentButton";
 import { EditSegmentButton } from "./EditSegmentButton";
@@ -18,8 +18,8 @@ import { DeleteSegmentButton } from "./DeleteSegmentButton";
 export const dynamic = "force-dynamic";
 
 export default async function SegmentsPage() {
-  const user = await requireUser();
-  const segments = await listSegments(user.id);
+  const { org } = await requireOrg();
+  const segments = await listSegments(org.id);
 
   const largest = segments.reduce(
     (best, s) => (s.count > best.count ? s : best),

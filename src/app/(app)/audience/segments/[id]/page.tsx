@@ -14,7 +14,7 @@ import {
   buttonClass,
 } from "@/components/ui";
 import { formatNumber } from "@/lib/utils";
-import { requireUser } from "@/server/auth-helpers";
+import { requireOrg } from "@/server/auth-helpers";
 import { getSegment, listSegmentMembers } from "@/server/audience";
 import { EditSegmentButton } from "../EditSegmentButton";
 import { DeleteSegmentButton } from "../DeleteSegmentButton";
@@ -26,12 +26,12 @@ export default async function SegmentDetailPage({
 }: {
   params: Promise<{ id: string }>;
 }) {
-  const user = await requireUser();
+  const { org } = await requireOrg();
   const { id } = await params;
-  const segment = await getSegment(user.id, id);
+  const segment = await getSegment(org.id, id);
   if (!segment) notFound();
 
-  const members = await listSegmentMembers(user.id, id);
+  const members = await listSegmentMembers(org.id, id);
 
   return (
     <div className="space-y-6">

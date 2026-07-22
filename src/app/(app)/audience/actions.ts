@@ -2,7 +2,7 @@
 
 import { revalidatePath } from "next/cache";
 import { Prisma, type SubscriberStatus } from "@prisma/client";
-import { requireUser } from "@/server/auth-helpers";
+import { requireOrg } from "@/server/auth-helpers";
 import { prisma } from "@/server/db";
 import {
   upsertSubscriber,
@@ -13,17 +13,17 @@ import type { SegmentCondition } from "@/data/segments";
 
 // ─── Subscribers ────────────────────────────────────────────────────────────
 export async function syncAudienceAction() {
-  const user = await requireUser();
-  const res = await syncAudienceFromCampaigns(user.id);
+  const { org } = await requireOrg();
+  const res = await syncAudienceFromCampaigns(org.id);
   revalidatePath("/audience/contacts");
   return { ok: true as const, ...res };
 }
 
 export async function addSubscriberAction(input: SubscriberInput) {
-  const user = await requireUser();
+  const { org } = await requireOrg();
   if (!input.email?.trim()) return { ok: false as const, error: "Email is required" };
   try {
-    const { created } = await upsertSubscriber(user.id, input);
+    const { created } = await upsertSubscriber(org.id, input);
     revalidatePath("/audience/contacts");
     return { ok: true as const, created };
   } catch (e) {
@@ -36,13 +36,13 @@ export async function importSubscribersAction(payload: {
   tagName?: string | null;
   source?: string;
 }) {
-  const user = await requireUser();
+  const { org } = await requireOrg();
   let created = 0;
   let updated = 0;
   for (const row of payload.rows) {
     if (!row.email?.trim()) continue;
     const res = await upsertSubscriber(
-      user.id,
+      org.id,
       { ...row, source: payload.source ?? "CSV import" },
       payload.tagName,
     );
@@ -58,10 +58,10 @@ export async function setSubscriberStatusAction(
   ids: string[],
   status: SubscriberStatus,
 ) {
-  const user = await requireUser();
+  const { org } = await requireOrg();
   if (ids.length === 0) return { ok: true as const, count: 0 };
   const res = await prisma.subscriber.updateMany({
-    where: { id: { in: ids }, userId: user.id },
+    where: { id: { in: ids }, organizationId: org.id },
     data: { status },
   });
   revalidatePath("/audience/contacts");
@@ -69,17 +69,17 @@ export async function setSubscriberStatusAction(
 }
 
 export async function tagSubscribersAction(ids: string[], tagName: string) {
-  const user = await requireUser();
+  const { org } = await requireOrg();
   const name = tagName.trim();
   if (ids.length === 0 || !name) return { ok: false as const, error: "Nothing to tag" };
   const tag = await prisma.tag.upsert({
-    where: { userId_name: { userId: user.id, name } },
-    create: { userId: user.id, name },
+    where: { organizationId_name: { organizationId: org.id, name } },
+    create: { organizationId: org.id, name },
     update: {},
   });
-  // Scope to this user's subscribers, then connect the tag to each.
+  // Scope to this org's subscribers, then connect the tag to each.
   const owned = await prisma.subscriber.findMany({
-    where: { id: { in: ids }, userId: user.id },
+    where: { id: { in: ids }, organizationId: org.id },
     select: { id: true },
   });
   await Promise.all(
@@ -97,11 +97,11 @@ export async function tagSubscribersAction(ids: string[], tagName: string) {
 
 // ─── Tags ───────────────────────────────────────────────────────────────────
 export async function createTagAction(name: string, tone = "neutral") {
-  const user = await requireUser();
+  const { org } = await requireOrg();
   const trimmed = name.trim();
   if (!trimmed) return { ok: false as const, error: "Name is required" };
   try {
-    await prisma.tag.create({ data: { userId: user.id, name: trimmed, tone } });
+    await prisma.tag.create({ data: { organizationId: org.id, name: trimmed, tone } });
     revalidatePath("/audience/tags");
     return { ok: true as const };
   } catch (e) {
@@ -113,12 +113,12 @@ export async function createTagAction(name: string, tone = "neutral") {
 }
 
 export async function updateTagAction(id: string, name: string, tone: string) {
-  const user = await requireUser();
+  const { org } = await requireOrg();
   const trimmed = name.trim();
   if (!trimmed) return { ok: false as const, error: "Name is required" };
   try {
     const res = await prisma.tag.updateMany({
-      where: { id, userId: user.id },
+      where: { id, organizationId: org.id },
       data: { name: trimmed, tone },
     });
     if (res.count === 0) return { ok: false as const, error: "Tag not found" };
@@ -134,8 +134,8 @@ export async function updateTagAction(id: string, name: string, tone: string) {
 }
 
 export async function deleteTagAction(id: string) {
-  const user = await requireUser();
-  await prisma.tag.deleteMany({ where: { id, userId: user.id } });
+  const { org } = await requireOrg();
+  await prisma.tag.deleteMany({ where: { id, organizationId: org.id } });
   revalidatePath("/audience/tags");
   revalidatePath("/audience/contacts");
   return { ok: true as const };
@@ -148,12 +148,12 @@ export async function createSegmentAction(input: {
   match: "all" | "any";
   conditions: SegmentCondition[];
 }) {
-  const user = await requireUser();
+  const { org } = await requireOrg();
   const name = input.name.trim();
   if (!name) return { ok: false as const, error: "Name is required" };
   await prisma.segment.create({
     data: {
-      userId: user.id,
+      organizationId: org.id,
       name,
       description: input.description?.trim() ?? "",
       match: input.match === "any" ? "ANY" : "ALL",
@@ -173,11 +173,11 @@ export async function updateSegmentAction(
     conditions: SegmentCondition[];
   },
 ) {
-  const user = await requireUser();
+  const { org } = await requireOrg();
   const name = input.name.trim();
   if (!name) return { ok: false as const, error: "Name is required" };
   const res = await prisma.segment.updateMany({
-    where: { id, userId: user.id },
+    where: { id, organizationId: org.id },
     data: {
       name,
       description: input.description?.trim() ?? "",
@@ -192,8 +192,8 @@ export async function updateSegmentAction(
 }
 
 export async function deleteSegmentAction(id: string) {
-  const user = await requireUser();
-  await prisma.segment.deleteMany({ where: { id, userId: user.id } });
+  const { org } = await requireOrg();
+  await prisma.segment.deleteMany({ where: { id, organizationId: org.id } });
   revalidatePath("/audience/segments");
   return { ok: true as const };
 }

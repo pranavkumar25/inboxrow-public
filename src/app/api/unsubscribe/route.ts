@@ -1,5 +1,5 @@
 import { prisma } from "@/server/db";
-import { getGoogleClientForUser } from "@/server/google/client";
+import { getSendingClientForCampaign } from "@/server/google/client";
 import { updateContactStatus } from "@/server/google/sheetSync";
 import { broadcastCampaignChange } from "@/server/realtime";
 
@@ -27,7 +27,7 @@ export async function GET(req: Request) {
       const contact = await prisma.contact.findFirst({
         where: { id: contactId, campaignId },
         include: {
-          campaign: { select: { userId: true, spreadsheetId: true } },
+          campaign: { select: { spreadsheetId: true } },
         },
       });
       if (contact && contact.status !== "UNSUBSCRIBED") {
@@ -43,7 +43,7 @@ export async function GET(req: Request) {
         // Propagate to the Sheet so the Apps Script stops following up.
         if (contact.campaign.spreadsheetId) {
           try {
-            const client = await getGoogleClientForUser(contact.campaign.userId);
+            const client = await getSendingClientForCampaign(campaignId);
             await updateContactStatus(
               client,
               contact.campaign.spreadsheetId,

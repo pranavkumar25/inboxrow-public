@@ -14,7 +14,7 @@ import {
   ChartBarIcon,
   InboxIcon,
 } from "@heroicons/react/24/outline";
-import { requireUser } from "@/server/auth-helpers";
+import { requireOrg } from "@/server/auth-helpers";
 import { prisma } from "@/server/db";
 import { configHealth } from "@/server/config";
 import { formatNumber, pct, relativeTime } from "@/lib/utils";
@@ -56,8 +56,8 @@ const FEED_STYLE: Record<
 };
 
 export default async function DashboardPage() {
-  const user = await requireUser();
-  const where = { campaign: { userId: user.id } } as const;
+  const { user, org } = await requireOrg();
+  const where = { campaign: { organizationId: org.id } } as const;
   const sparkSince = new Date(Date.now() - 14 * 24 * 60 * 60 * 1000);
 
   const [
@@ -70,12 +70,12 @@ export default async function DashboardPage() {
     feedEvents,
   ] = await Promise.all([
     prisma.campaign.findMany({
-      where: { userId: user.id },
+      where: { organizationId: org.id },
       orderBy: { createdAt: "desc" },
       take: 5,
       include: { _count: { select: { contacts: true } } },
     }),
-    prisma.campaign.count({ where: { userId: user.id } }),
+    prisma.campaign.count({ where: { organizationId: org.id } }),
     prisma.contact.groupBy({
       by: ["campaignId", "status"],
       where,
@@ -86,7 +86,7 @@ export default async function DashboardPage() {
       distinct: ["contactId"],
       select: { contactId: true },
     }),
-    prisma.campaign.count({ where: { userId: user.id, status: "ACTIVE" } }),
+    prisma.campaign.count({ where: { organizationId: org.id, status: "ACTIVE" } }),
     prisma.event.findMany({
       where: { ...where, type: "SENT", createdAt: { gte: sparkSince } },
       select: { createdAt: true },

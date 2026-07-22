@@ -7,13 +7,13 @@ import {
   Banner,
 } from "@/components/ui";
 import { formatDate } from "@/lib/utils";
-import { requireUser } from "@/server/auth-helpers";
+import { requireOrg } from "@/server/auth-helpers";
 import { getAccountInfo } from "@/server/settings";
 
 export const dynamic = "force-dynamic";
 
 export default async function TeamSettingsPage() {
-  const user = await requireUser();
+  const { user } = await requireOrg();
   const account = await getAccountInfo(user.id);
   const name = user.name ?? user.email ?? "You";
   const email = user.email ?? "";

@@ -1,9 +1,10 @@
 /**
- * Admin access is granted by a server-only allowlist (ADMIN_EMAILS), not a DB
- * role — sign-in stays Google OAuth, and admin status can never be set by a
- * client. An admin may "view as" another workspace; the target user id is held
- * in an httpOnly cookie that is only ever honored when the signed-in user is an
- * admin (see getAuthContext in auth-helpers).
+ * Platform admin access is granted by a server-only allowlist (ADMIN_EMAILS),
+ * not a DB role — it can never be set by a client. This is InboxRow staff /
+ * support access ACROSS organizations, separate from an org's own roles
+ * (owner/admin/member). A platform admin may "view as" an organization; the
+ * target organizationId is held in an httpOnly cookie that is only ever honored
+ * when the signed-in user is a platform admin (see getOrgContext in auth-helpers).
  */
 
 /** Comma-separated emails, e.g. ADMIN_EMAILS="pk@pranavkumar.co,other@x.com". */
@@ -16,5 +17,5 @@ export function isAdminEmail(email?: string | null): boolean {
   return !!email && ADMIN_EMAILS.includes(email.trim().toLowerCase());
 }
 
-/** httpOnly cookie holding the user id an admin is currently viewing as. */
+/** httpOnly cookie holding the organizationId a platform admin is viewing as. */
 export const IMPERSONATION_COOKIE = "ibr_view_as";
