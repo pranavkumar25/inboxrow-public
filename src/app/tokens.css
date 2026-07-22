@@ -1,0 +1,169 @@
+/*
+ * InboxRow design tokens — the single source of every visual value.
+ *
+ * The look: a quiet console. A clean-white shell floating on a grey desk,
+ * hairline borders instead of shadows, one interface accent (sky blue
+ * #35ABFF) spent on data and state, and the brand red (#FF4835) reserved
+ * for the logo, exits, and danger. Everything downstream —
+ * tailwind.config.ts and every component — derives from these variables;
+ * nothing hardcodes a hex or an off-scale pixel value.
+ *
+ * Brand set: #101014 black · #FCFCFC white · #FF4835 logo red · #35ABFF blue.
+ *
+ * Color variables are space-separated RGB triplets so Tailwind can compose
+ * them with opacity modifiers (`text-ink/65`). Composed values (shadows,
+ * easing, focus) are full CSS values.
+ *
+ * Dark mode: swap the variables under `[data-theme="dark"]` below. The block
+ * is defined but the theme is not shipped yet — flipping the attribute on
+ * <html> is the whole migration.
+ */
+
+:root {
+  /* ── Surfaces — neutral greys derived from brand white #FCFCFC ──
+   * The sidebar lives directly on the desk (chromeless); the content is
+   * the one floating white window, with a whisper-recessed well inside. */
+  --desk: 243 243 243; /* the desk — sidebar background, window surround */
+  --surface: 252 252 252; /* #FCFCFC brand white — window chrome, cards */
+  --recess: 249 249 249; /* content well inside the window */
+  --subtle: 244 244 244; /* filled wells, tag chips */
+  --elevated: 252 252 252; /* popovers, inputs */
+
+  /* Interaction washes — fixed-alpha blacks so they sit on any surface. */
+  --hover: rgb(16 16 20 / 0.03);
+  --hover-strong: rgb(16 16 20 / 0.05);
+  --track: rgb(16 16 20 / 0.06); /* progress + meter tracks */
+  --seg-track: rgb(16 16 20 / 0.04); /* segmented-control track */
+
+  /* ── Lines — one hairline weight, app-wide ────────────────── */
+  --line: 235 235 235; /* ≈ rgba(0,0,0,0.07) flattened */
+  --line-strong: 221 221 221; /* emphasized borders, hover */
+
+  /* ── Text ─────────────────────────────────────────────────── */
+  --ink: 16 16 20; /* #101014 brand black — primary */
+  --muted: 110 110 114; /* ≈ 55% — secondary */
+  --faint: 151 151 155; /* ≈ 40% — tertiary */
+
+  /* ── Controls ─────────────────────────────────────────────── */
+  --control: 16 16 20; /* brand black — primary button + selection bar */
+  --control-hover: 38 38 44;
+  --control-press: 5 5 8;
+
+  /* ── Accent — ONE interface hue: brand blue #35ABFF ────────── */
+  --accent-50: 239 247 255;
+  --accent-100: 222 239 255;
+  --accent-200: 184 223 255;
+  --accent-300: 138 204 255;
+  --accent-400: 92 186 255;
+  --accent-500: 53 171 255; /* #35ABFF */
+  --accent-600: 29 147 232;
+  --accent-700: 20 120 196;
+
+  /* ── Status — {tint, text} pairs. Never raw saturated fills. ─ */
+  --success-tint: 232 245 238; /* #E8F5EE */
+  --success-text: 15 123 79; /* #0F7B4F */
+  --warning-tint: 251 242 226; /* #FBF2E2 */
+  --warning-text: 154 98 16; /* #9A6210 */
+  --danger-tint: 255 240 238; /* brand-red tint */
+  --danger-text: 186 32 15; /* deep of the brand red */
+  --info-tint: 239 247 255; /* accent-50 */
+  --info-text: 20 120 196; /* accent-700 */
+  --neutral-tint: 244 244 244; /* subtle */
+  --neutral-text: 110 110 114; /* muted */
+
+  /* ── Brand red #FF4835 — logo, funnel exits, danger fills ──── */
+  --logo: 255 72 53;
+  --signal-50: 255 240 238;
+  --signal-100: 255 219 214;
+  --signal-200: 255 184 175;
+  --signal-300: 255 148 134;
+  --signal-400: 255 110 93;
+  --signal-500: 255 72 53; /* #FF4835 */
+  --signal-600: 224 45 26;
+  --signal-700: 186 32 15;
+
+  /* ── The Row funnel scale — data encoding, not decoration ────
+   * Engagement earns blue, deeper = more earned; machine states stay
+   * neutral grey; exits are the brand red. */
+  --funnel-replied: 29 147 232; /* accent-600 */
+  --funnel-clicked: 92 186 255; /* accent-400 */
+  --funnel-opened: 184 223 255; /* accent-200 */
+  --funnel-sent: 202 202 202;
+  --funnel-queued: 236 236 236;
+  --funnel-exited: 255 72 53; /* brand red */
+
+  /* ── Elevation — reserved for things that genuinely float ──── */
+  --shadow-none: 0 0 #0000;
+  --shadow-hairline: 0 1px 2px rgb(16 16 20 / 0.04); /* max for cards */
+  --shadow-shell: 0 1px 3px rgb(16 16 20 / 0.04),
+    0 12px 32px rgb(16 16 20 / 0.06);
+  --shadow-pop: 0 8px 24px rgb(16 16 20 / 0.1); /* tooltips, popovers, menus */
+  --shadow-bar: 0 4px 12px rgb(16 16 20 / 0.16),
+    0 12px 32px rgb(16 16 20 / 0.16);
+  --shadow-segment: 0 1px 2px rgb(16 16 20 / 0.06); /* selected segment pill */
+
+  /* ── Motion ───────────────────────────────────────────────── */
+  --ease: cubic-bezier(0.2, 0, 0, 1);
+  --dur-fast: 120ms; /* hover/press */
+  --dur: 160ms; /* overlays, pills */
+  --dur-chart: 400ms; /* one-time chart mounts */
+
+  /* ── Focus ────────────────────────────────────────────────── */
+  --focus-ring: rgb(var(--accent-600) / 0.55);
+
+  /* ── Type ─────────────────────────────────────────────────── */
+  --font-sans: Inter, ui-sans-serif, system-ui, -apple-system, "Segoe UI",
+    Roboto, sans-serif;
+  --font-mono: ui-monospace, "SFMono-Regular", "SF Mono", Menlo, Consolas,
+    "Liberation Mono", monospace;
+}
+
+/* Variable Inter when the browser supports it (per rsms.me guidance). */
+@supports (font-variation-settings: normal) {
+  :root {
+    --font-sans: InterVariable, ui-sans-serif, system-ui, -apple-system,
+      "Segoe UI", Roboto, sans-serif;
+  }
+}
+
+/*
+ * Dark theme — a variable swap, nothing else. Not shipped in this pass;
+ * activate by stamping data-theme="dark" on <html>.
+ */
+[data-theme="dark"] {
+  --desk: 10 10 13;
+  --surface: 22 22 26;
+  --recess: 17 17 21;
+  --subtle: 31 31 36;
+  --elevated: 31 31 36;
+
+  --hover: rgb(252 252 252 / 0.04);
+  --hover-strong: rgb(252 252 252 / 0.07);
+  --track: rgb(252 252 252 / 0.08);
+  --seg-track: rgb(252 252 252 / 0.06);
+
+  --line: 41 41 46;
+  --line-strong: 57 57 63;
+
+  --ink: 236 236 236;
+  --muted: 157 157 161;
+  --faint: 109 109 113;
+
+  --control: 236 236 236;
+  --control-hover: 252 252 252;
+  --control-press: 218 218 218;
+
+  --success-tint: 16 42 30;
+  --success-text: 94 199 148;
+  --warning-tint: 46 35 16;
+  --warning-text: 219 166 87;
+  --danger-tint: 48 21 18;
+  --danger-text: 255 122 104;
+  --info-tint: 15 30 44;
+  --info-text: 122 196 255;
+  --neutral-tint: 31 31 36;
+  --neutral-text: 157 157 161;
+
+  --shadow-shell: 0 1px 3px rgb(0 0 0 / 0.4), 0 12px 32px rgb(0 0 0 / 0.5);
+  --shadow-pop: 0 8px 24px rgb(0 0 0 / 0.5);
+}

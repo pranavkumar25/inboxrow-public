@@ -1,0 +1,132 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/*
+ * InboxRow — the quiet console.
+ * One typeface (Inter, loaded from rsms.me in the root layout), one interface
+ * accent (brand blue #35ABFF, spent on data and state), the brand red for
+ * the logo and exits, neutral grey surfaces, hairline borders instead of
+ * shadows. Every value here resolves to src/app/tokens.css; nothing is
+ * hardcoded.
+ */
+
+:root {
+  font-family: var(--font-sans);
+  /* Inter ligatures + contextual alternates (Chrome fix, per rsms.me). */
+  font-feature-settings: "liga" 1, "calt" 1;
+}
+
+@layer base {
+  html {
+    color-scheme: light;
+    font-feature-settings: "liga" 1, "calt" 1;
+  }
+
+  body {
+    color: rgb(var(--ink));
+    /* The desk the app shell floats on. */
+    background-color: rgb(var(--desk));
+    -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
+  }
+
+  /* Form controls don't inherit spacing in every UA — keep them on-brand. */
+  input,
+  textarea,
+  select,
+  button {
+    letter-spacing: inherit;
+  }
+
+  /* Tabular figures so numbers line up in tables / stats. */
+  .tabular-nums {
+    font-variant-numeric: tabular-nums;
+  }
+
+  /* Focus ring — 2px accent at 40% with a 2px offset, on everything interactive. */
+  :focus-visible {
+    outline: 2px solid var(--focus-ring);
+    outline-offset: 2px;
+  }
+
+  /* Blue is the highlight color — selection reads like a brand swatch. */
+  ::selection {
+    background: rgb(var(--accent-200));
+    color: rgb(var(--ink));
+  }
+}
+
+@layer components {
+  /*
+   * Eyebrow voice — uppercase, tracked, 40% ink. Sidebar group labels,
+   * page eyebrows, and other tiny wayfinding text.
+   */
+  .eyebrow {
+    @apply text-micro font-medium uppercase tracking-eyebrow text-ink/40;
+  }
+
+  /* Rich-text / email body preview styling (composer + previews). */
+  .prose-email {
+    @apply text-sm leading-relaxed text-muted;
+  }
+  .prose-email a {
+    @apply text-accent-600 underline underline-offset-2;
+  }
+  .prose-email ul {
+    @apply my-2 list-disc pl-5;
+  }
+  .prose-email p {
+    @apply my-2;
+  }
+
+  /* Shimmering skeleton placeholder for loading states. */
+  .skeleton {
+    @apply relative overflow-hidden rounded-lg bg-subtle;
+  }
+  .skeleton::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    transform: translateX(-100%);
+    background: linear-gradient(
+      90deg,
+      transparent,
+      rgb(255 255 255 / 0.8),
+      transparent
+    );
+    animation: shimmer 1.6s infinite;
+  }
+}
+
+/* Honor reduced-motion preferences — drop to opacity-only. */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.001ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.001ms !important;
+  }
+  .skeleton::after {
+    animation: none;
+  }
+}
+
+/* Thin, light scrollbars to match the calm, precise aesthetic. */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: rgb(var(--line-strong)) transparent;
+}
+*::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+*::-webkit-scrollbar-thumb {
+  background: rgb(var(--line-strong));
+  border-radius: 9999px;
+  border: 2px solid rgb(var(--recess));
+}
+*::-webkit-scrollbar-thumb:hover {
+  background: rgb(var(--faint));
+}

@@ -1,0 +1,36 @@
+# dependencies
+/node_modules
+/.pnp
+.pnp.*
+
+# next.js
+/.next/
+/out/
+next-env.d.ts
+
+# production
+/build
+
+# environment
+.env
+.env*.local
+
+# clasp / apps-script auth
+apps-script/.clasp.json
+.clasprc.json
+
+# misc
+.DS_Store
+.idea/
+*.pem
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+.vercel
+*.tsbuildinfo
+
+# prisma
+/prisma/*.db
+
+# Claude Code personal/local settings — machine-specific, never committed.
+/.claude/settings.local.json
