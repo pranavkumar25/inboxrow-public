@@ -184,7 +184,7 @@ export function Sidebar({
         <Link
           href="/dashboard"
           onClick={onNavigate}
-          aria-label="InboxRow — go to home"
+          aria-label="inboxrow — go to home"
           className="flex min-w-0 items-center rounded-lg"
         >
           {rail ? (

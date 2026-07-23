@@ -166,7 +166,7 @@ export function AuthForm({
           </>
         ) : (
           <>
-            New to InboxRow?{" "}
+            New to inboxrow?{" "}
             <Link
               href="/signup"
               className="font-medium text-accent-700 hover:underline"

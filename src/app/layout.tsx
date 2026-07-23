@@ -3,7 +3,7 @@ import "./tokens.css";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "InboxRow — earn a row in the inbox",
+  title: "inboxrow — earn a row in the inbox",
   description:
     "Send personalized campaigns and follow-up sequences from your own Gmail — on your own deliverability and quota.",
 };

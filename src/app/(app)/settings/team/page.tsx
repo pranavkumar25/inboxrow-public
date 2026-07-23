@@ -21,7 +21,7 @@ export default async function TeamSettingsPage() {
   return (
     <div className="max-w-3xl space-y-6">
       <Banner icon={UsersIcon}>
-        InboxRow is a single-user workspace today. Your account owns its
+        inboxrow is a single-user workspace today. Your account owns its
         campaigns, audience, and templates on your own Gmail — shared team
         workspaces aren&apos;t available yet.
       </Banner>

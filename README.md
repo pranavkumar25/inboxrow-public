@@ -1,4 +1,4 @@
-# InboxRow
+# inboxrow
 
 Multi-organization mail-merge + sequencing that sends from **each user's own
 Gmail** via a bound Apps Script, with a Next.js control plane. Deployed at
@@ -13,11 +13,11 @@ Gmail** via a bound Apps Script, with a Next.js control plane. Deployed at
   optional "Continue with Google" (login only, non-sensitive scopes). The
   organization plugin owns org / member / invitation.
 - **Sending stays on each user's Gmail.** When a member provisions a campaign,
-  InboxRow creates a Google Sheet + a bound **Apps Script** in *their* Drive; the
+  inboxrow creates a Google Sheet + a bound **Apps Script** in *their* Drive; the
   script sends from *their* Gmail on *their* daily quota (~1,500/day on
-  Workspace). InboxRow's server never sends mail itself.
+  Workspace). inboxrow's server never sends mail itself.
 - **Two Google connection modes (per org):**
-  - **Centralized** (default) — all orgs use InboxRow's one OAuth client
+  - **Centralized** (default) — all orgs use inboxrow's one OAuth client
     (`GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET`). Zero setup for customers;
     needs a one-time light Google review for the sensitive Sheets/Drive/Script
     scopes.

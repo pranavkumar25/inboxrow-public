@@ -1,6 +1,6 @@
 /**
  * Platform admin access is granted by a server-only allowlist (ADMIN_EMAILS),
- * not a DB role — it can never be set by a client. This is InboxRow staff /
+ * not a DB role — it can never be set by a client. This is inboxrow staff /
  * support access ACROSS organizations, separate from an org's own roles
  * (owner/admin/member). A platform admin may "view as" an organization; the
  * target organizationId is held in an httpOnly cookie that is only ever honored

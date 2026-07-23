@@ -23,7 +23,7 @@ const fieldClass =
 
 const MODE_LABEL: Record<string, string> = {
   byo: "Your own Google app (BYO)",
-  central: "InboxRow's shared Google app",
+  central: "inboxrow's shared Google app",
   none: "No Google app configured",
 };
 
@@ -99,7 +99,7 @@ export default async function GoogleSettingsPage({
         ) : (
           <>
             <p className="mt-4 text-sm leading-relaxed text-muted">
-              Connect your Google account so InboxRow can create each campaign's
+              Connect your Google account so inboxrow can create each campaign's
               Sheet + sender script in your Drive. Your emails then send from your
               own Gmail, on your own daily limit (up to ~1,500/day on Workspace).
             </p>
@@ -132,7 +132,7 @@ export default async function GoogleSettingsPage({
         <p className="mt-4 text-sm leading-relaxed text-muted">
           {status.mode === "central" ? (
             <>
-              You're using InboxRow's shared Google app — no setup needed. For full
+              You're using inboxrow's shared Google app — no setup needed. For full
               isolation (your own Cloud project, no shared quota), you can bring
               your own credentials below.
             </>

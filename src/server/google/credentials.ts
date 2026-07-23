@@ -3,7 +3,7 @@ import { decrypt } from "@/server/crypto";
 import { trackingBaseUrl } from "@/server/config";
 
 /**
- * Scopes the SENDING connection requests (sensitive tier). These let InboxRow
+ * Scopes the SENDING connection requests (sensitive tier). These let inboxrow
  * provision, per campaign, a Sheet + bound Apps Script in the connecting
  * member's own Drive. Gmail send/read are NOT here — the bound Apps Script
  * authorizes those separately under the sender's account, which is what keeps
@@ -28,7 +28,7 @@ export const SENDING_SCOPES = [
 export type OAuthClientCreds = {
   clientId: string;
   clientSecret: string;
-  /** "byo" when the org supplied its own client, "central" for InboxRow's. */
+  /** "byo" when the org supplied its own client, "central" for inboxrow's. */
   source: "byo" | "central";
 };
 
@@ -46,7 +46,7 @@ export class NoGoogleClientError extends Error {
  * The OAuth client this org uses for the Google SENDING connection:
  *  - BYO: the org pasted its own Google Cloud client id/secret (stored
  *    encrypted) — its app stays "Internal", so no Google verification.
- *  - Centralized: fall back to InboxRow's own client (env GOOGLE_CLIENT_ID/
+ *  - Centralized: fall back to inboxrow's own client (env GOOGLE_CLIENT_ID/
  *    SECRET) when the org hasn't brought its own.
  */
 export function resolveOAuthClient(org: {

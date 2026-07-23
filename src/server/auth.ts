@@ -10,13 +10,13 @@ import {
 } from "@/server/email";
 
 /**
- * BetterAuth server instance — InboxRow's identity + organization layer.
+ * BetterAuth server instance — inboxrow's identity + organization layer.
  *
  * Two things are deliberately DECOUPLED here:
  *
  *  1. LOGIN (this file): email/password, plus an optional "Sign in with Google"
  *     that requests only openid/email/profile — all NON-sensitive scopes, so
- *     the centralized InboxRow Google client needs no Google verification.
+ *     the centralized inboxrow Google client needs no Google verification.
  *
  *  2. The Google SENDING connection (server/google/*): a SEPARATE OAuth grant
  *     that asks for the sensitive Sheets/Drive/Apps Script scopes, using either
@@ -41,7 +41,7 @@ const googleLogin =
     : undefined;
 
 export const auth = betterAuth({
-  appName: "InboxRow",
+  appName: "inboxrow",
   database: prismaAdapter(prisma, { provider: "postgresql" }),
   secret: process.env.BETTER_AUTH_SECRET,
   baseURL: process.env.BETTER_AUTH_URL,

@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { Brand } from "@/components/layout/Brand";
 
-export const metadata = { title: "Privacy Policy — InboxRow" };
+export const metadata = { title: "Privacy Policy — inboxrow" };
 
 const H = ({ children }: { children: React.ReactNode }) => (
   <h2 className="mt-10 text-lg font-semibold tracking-tight text-ink">{children}</h2>
@@ -22,7 +22,7 @@ export default function PrivacyPage() {
       <p className="mt-2 text-sm text-faint">Last updated: July 24, 2026</p>
 
       <P>
-        InboxRow (&quot;we&quot;, &quot;us&quot;) is an email campaign platform
+        inboxrow (&quot;we&quot;, &quot;us&quot;) is an email campaign platform
         that sends personalized mail-merge campaigns and follow-up sequences
         from your own Gmail account. This policy explains what we collect, why,
         and how we handle it.
@@ -63,7 +63,7 @@ export default function PrivacyPage() {
         your explicit consent, for security purposes, or where required by law.
       </P>
       <P>
-        InboxRow&apos;s use and transfer of information received from Google
+        inboxrow&apos;s use and transfer of information received from Google
         APIs adheres to the{" "}
         <a
           className="underline"
@@ -117,7 +117,7 @@ export default function PrivacyPage() {
       </P>
 
       <p className="mt-12 border-t border-line pt-5 text-[12px] text-faint">
-        © {new Date().getFullYear()} InboxRow ·{" "}
+        © {new Date().getFullYear()} inboxrow ·{" "}
         <Link href="/terms" className="underline hover:text-ink">
           Terms of Service
         </Link>

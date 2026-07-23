@@ -1,7 +1,7 @@
 import { cn } from "@/lib/utils";
 
 /**
- * The InboxRow wordmark — the blocky pixel logotype. Rendered in
+ * The inboxrow wordmark — the blocky pixel logotype. Rendered in
  * `currentColor`, so it inherits text color: `text-logo` (brand red) by
  * default, `text-white` on dark surfaces. Server-safe (no hooks).
  */
@@ -15,7 +15,7 @@ export function Logo({
   return (
     <svg
       role="img"
-      aria-label="InboxRow"
+      aria-label="inboxrow"
       height={height}
       viewBox="0 0 199 35"
       fill="currentColor"
@@ -67,7 +67,7 @@ export function BrandMark({
   return (
     <svg
       role="img"
-      aria-label="InboxRow"
+      aria-label="inboxrow"
       width={size}
       height={(size * 12) / 14}
       viewBox="0 0 14 12"

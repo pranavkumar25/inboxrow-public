@@ -47,7 +47,7 @@ export default async function DomainsSettingsPage() {
       <Card className="p-5">
         <SectionTitle>Authenticated domains</SectionTitle>
         <p className="mt-2 text-sm text-muted">
-          InboxRow sends from your own Gmail, so its existing SPF, DKIM, and
+          inboxrow sends from your own Gmail, so its existing SPF, DKIM, and
           DMARC apply automatically. Custom sending domains aren&apos;t set up
           for your account yet.
         </p>

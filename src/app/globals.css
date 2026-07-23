@@ -3,7 +3,7 @@
 @tailwind utilities;
 
 /*
- * InboxRow — the quiet console.
+ * inboxrow — the quiet console.
  * One typeface (Inter, loaded from rsms.me in the root layout), one interface
  * accent (brand blue #35ABFF, spent on data and state), the brand red for
  * the logo and exits, neutral grey surfaces, hairline borders instead of

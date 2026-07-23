@@ -3,7 +3,7 @@ import { prisma } from "@/server/db";
 export type GoogleStatus = {
   /** Which OAuth client the org uses for the sending connection. */
   mode: "byo" | "central" | "none";
-  /** Whether InboxRow's centralized client is configured in the environment. */
+  /** Whether inboxrow's centralized client is configured in the environment. */
   centralAvailable: boolean;
   /** Whether the current member has linked a Google sending account. */
   memberConnected: boolean;

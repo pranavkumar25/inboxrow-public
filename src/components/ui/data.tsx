@@ -2,7 +2,7 @@ import * as React from "react";
 import { cn, formatNumber } from "@/lib/utils";
 
 /* ═══════════════════════════ The Row meter ═══════════════════════════
- * InboxRow's signature data element: a campaign rendered as one inbox row
+ * inboxrow's signature data element: a campaign rendered as one inbox row
  * filling up. Reads left→right as "how much of this row have I earned" —
  * replies first (deep blue), then shallower engagement, then machine states
  * in neutral, exits as a red notch at the end.

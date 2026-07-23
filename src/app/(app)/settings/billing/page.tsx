@@ -18,7 +18,7 @@ export default async function BillingSettingsPage() {
   return (
     <div className="max-w-3xl space-y-6">
       <Banner icon={InformationCircleIcon}>
-        InboxRow sends through your own Gmail, so there&apos;s no metered plan or
+        inboxrow sends through your own Gmail, so there&apos;s no metered plan or
         invoice. Your only sending limit is Gmail&apos;s own daily quota
         (~500/day on personal accounts, ~2,000/day on Workspace).
       </Banner>

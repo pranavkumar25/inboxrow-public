@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { Brand } from "@/components/layout/Brand";
 
-export const metadata = { title: "Terms of Service — InboxRow" };
+export const metadata = { title: "Terms of Service — inboxrow" };
 
 const H = ({ children }: { children: React.ReactNode }) => (
   <h2 className="mt-10 text-lg font-semibold tracking-tight text-ink">{children}</h2>
@@ -22,7 +22,7 @@ export default function TermsPage() {
       <p className="mt-2 text-sm text-faint">Last updated: July 24, 2026</p>
 
       <P>
-        These terms govern your use of InboxRow, an email campaign platform
+        These terms govern your use of inboxrow, an email campaign platform
         that sends mail-merge campaigns and follow-up sequences from your own
         Gmail account. By creating an account you agree to them.
       </P>
@@ -47,7 +47,7 @@ export default function TermsPage() {
       <H>Your Google account</H>
       <P>
         Sending runs from your own Gmail account, under Google&apos;s own
-        limits and policies. You can revoke InboxRow&apos;s access at any time
+        limits and policies. You can revoke inboxrow&apos;s access at any time
         from Settings or from your Google account permissions page. You are
         responsible for what you send from your account.
       </P>
@@ -71,7 +71,7 @@ export default function TermsPage() {
 
       <H>Liability</H>
       <P>
-        To the maximum extent permitted by law, InboxRow is not liable for
+        To the maximum extent permitted by law, inboxrow is not liable for
         indirect or consequential damages, lost profits, or data loss arising
         from use of the service.
       </P>
@@ -84,7 +84,7 @@ export default function TermsPage() {
       </P>
 
       <p className="mt-12 border-t border-line pt-5 text-[12px] text-faint">
-        © {new Date().getFullYear()} InboxRow ·{" "}
+        © {new Date().getFullYear()} inboxrow ·{" "}
         <Link href="/privacy" className="underline hover:text-ink">
           Privacy Policy
         </Link>

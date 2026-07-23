@@ -24,7 +24,7 @@ export type OrgContext = {
   /** The organization (tenant) the request is acting in. */
   org: OrgSummary;
   /** Role of the user in this org: owner | admin | member — or "platform" when
-   *  an InboxRow platform admin is viewing an org they don't belong to. */
+   *  an inboxrow platform admin is viewing an org they don't belong to. */
   role: string;
   /** Platform admin (ADMIN_EMAILS) — cross-org support access, not an org role. */
   isPlatformAdmin: boolean;
