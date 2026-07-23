@@ -160,7 +160,7 @@ export function AuthForm({
         {mode === "signup" ? (
           <>
             Already have an account?{" "}
-            <Link href="/" className="font-medium text-accent-700 hover:underline">
+            <Link href="/login" className="font-medium text-accent-700 hover:underline">
               Sign in
             </Link>
           </>

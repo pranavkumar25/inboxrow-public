@@ -1,185 +1,175 @@
 import { redirect } from "next/navigation";
-import { StarIcon } from "@heroicons/react/24/outline";
+import Link from "next/link";
+import {
+  ArrowRightIcon,
+  InboxArrowDownIcon,
+  ArrowPathRoundedSquareIcon,
+  ChartBarIcon,
+} from "@heroicons/react/24/outline";
 import { getUser } from "@/server/auth-helpers";
-import { AuthForm } from "@/components/auth/AuthForm";
-import { Brand, Logo } from "@/components/layout/Brand";
+import { Brand } from "@/components/layout/Brand";
+import { buttonClass } from "@/components/ui";
 
+export const metadata = {
+  title: "inboxrow — email campaigns from your own Gmail",
+  description:
+    "inboxrow is an email campaign platform: send personalized mail-merge campaigns and automated follow-up sequences from your own Gmail, with open, click, and reply tracking.",
+};
+
+// Public, informational home page. Signed-in users are sent to the app; everyone
+// else sees what inboxrow is (name + purpose + how it works), with sign-in /
+// sign-up as links — the actual auth form lives at /login.
 export default async function Home() {
   const user = await getUser();
   if (user) redirect("/dashboard");
-  const googleEnabled = Boolean(
-    process.env.GOOGLE_CLIENT_ID && process.env.GOOGLE_CLIENT_SECRET,
-  );
 
   return (
-    <main className="flex min-h-dvh flex-col lg:grid lg:grid-cols-[minmax(0,1fr)_minmax(0,1.05fr)]">
-      {/* ── Sign-in ───────────────────────────────────────────── */}
-      <div className="flex min-w-0 items-center justify-center px-6 py-16 sm:px-10">
-        <div className="w-full max-w-sm">
-          <Brand height={28} />
+    <div className="min-h-dvh bg-desk text-ink">
+      {/* Header */}
+      <header className="mx-auto flex max-w-5xl items-center justify-between px-6 py-6">
+        <Brand height={26} />
+        <nav className="flex items-center gap-3">
+          <Link
+            href="/login"
+            className="text-sm font-medium text-muted transition-colors hover:text-ink"
+          >
+            Sign in
+          </Link>
+          <Link href="/signup" className={buttonClass("accent", "sm")}>
+            Get started
+          </Link>
+        </nav>
+      </header>
 
-          <p className="eyebrow mt-12">inboxrow · Mail-merge &amp; sequencing</p>
-          <h1 className="mt-3 text-[32px] font-semibold leading-[1.05] tracking-tightest text-ink sm:text-[40px] lg:text-[46px] lg:leading-[1.02]">
-            Earn a row in
-            <br />
-            the inbox.
+      {/* Hero */}
+      <main className="mx-auto max-w-5xl px-6">
+        <section className="pt-16 sm:pt-24">
+          <p className="eyebrow">Mail-merge &amp; sequencing</p>
+          {/* The app name as a literal H1 — matches the OAuth consent screen name. */}
+          <h1 className="mt-3 text-5xl font-semibold tracking-tightest text-ink sm:text-6xl">
+            inboxrow
           </h1>
-          <p className="mt-4 text-base leading-relaxed text-muted">
-            inboxrow is an email campaign platform for teams: it sends
+          <p className="mt-4 max-w-2xl text-xl font-medium leading-snug text-ink">
+            Earn a row in the inbox.
+          </p>
+          <p className="mt-5 max-w-2xl text-base leading-relaxed text-muted">
+            inboxrow is an email campaign platform for teams. It sends
             personalized mail-merge campaigns and automated follow-up sequences
-            from your own Gmail account — on your real deliverability and
-            sending quota, never a third-party relay — and tracks opens,
-            clicks, and replies in one dashboard.
+            from your own Gmail account — on your real deliverability and sending
+            quota, never a third-party relay — and tracks opens, clicks, and
+            replies in one dashboard. Every message goes out from your mailbox, so
+            it lands like a note from a person, because it is one.
           </p>
+          <div className="mt-8 flex flex-wrap items-center gap-3">
+            <Link href="/signup" className={buttonClass("accent", "lg") + " group"}>
+              Create your account
+              <ArrowRightIcon
+                className="h-4 w-4 transition-transform group-hover:translate-x-0.5"
+                strokeWidth={1.5}
+              />
+            </Link>
+            <Link href="/login" className={buttonClass("secondary", "lg")}>
+              Sign in
+            </Link>
+          </div>
+        </section>
 
-          <AuthForm mode="signin" googleEnabled={googleEnabled} />
+        {/* What it does */}
+        <section className="grid gap-6 py-20 sm:grid-cols-3">
+          <Feature
+            icon={InboxArrowDownIcon}
+            title="Your own mailbox"
+            body="Campaigns send from your own Gmail on your real sending quota — up to ~1,500/day on Google Workspace — not a shared relay."
+          />
+          <Feature
+            icon={ArrowPathRoundedSquareIcon}
+            title="Sequences that thread"
+            body="Multi-step follow-ups reply into the original conversation and stop automatically when someone responds."
+          />
+          <Feature
+            icon={ChartBarIcon}
+            title="Real analytics"
+            body="Opens, clicks, replies, and bounces come back to a single dashboard so you can see what's landing."
+          />
+        </section>
 
-          <p className="mt-10 border-t border-line pt-5 text-[12px] leading-relaxed text-faint">
-            © {new Date().getFullYear()} inboxrow ·{" "}
-            <a href="/privacy" className="underline hover:text-ink">
+        {/* How it works */}
+        <section className="border-t border-line py-16">
+          <h2 className="text-2xl font-semibold tracking-tight text-ink">
+            How it works
+          </h2>
+          <ol className="mt-6 grid gap-6 sm:grid-cols-3">
+            <Step n={1} title="Connect your Google account">
+              inboxrow creates a private spreadsheet and sender script in your own
+              Google Drive. You authorize sending once, from your own account.
+            </Step>
+            <Step n={2} title="Build a campaign">
+              Upload your contacts, write your email with merge fields, and set the
+              schedule, send window, and daily cap.
+            </Step>
+            <Step n={3} title="Send from your Gmail">
+              Messages send from your mailbox, paced safely. Replies and opens
+              flow back into your reports.
+            </Step>
+          </ol>
+        </section>
+      </main>
+
+      {/* Footer */}
+      <footer className="mx-auto max-w-5xl px-6 py-10 text-sm text-faint">
+        <div className="flex flex-wrap items-center justify-between gap-4 border-t border-line pt-6">
+          <span>© {new Date().getFullYear()} inboxrow</span>
+          <nav className="flex items-center gap-4">
+            <Link href="/privacy" className="hover:text-ink">
               Privacy Policy
-            </a>{" "}
-            ·{" "}
-            <a href="/terms" className="underline hover:text-ink">
+            </Link>
+            <Link href="/terms" className="hover:text-ink">
               Terms of Service
+            </Link>
+            <a href="mailto:pranav.kumar@inboxrow.com" className="hover:text-ink">
+              Contact
             </a>
-          </p>
+          </nav>
         </div>
-      </div>
-
-      {/* ── The thesis: a personal note, landing as a real inbox row ── */}
-      <div className="relative hidden min-w-0 flex-col justify-center overflow-hidden bg-ink p-12 lg:flex">
-        {/* ambient blue + red light, the two action colors on black */}
-        <div
-          className="pointer-events-none absolute -right-32 -top-24 h-[28rem] w-[28rem] rounded-full bg-accent-500/25 blur-3xl"
-          aria-hidden
-        />
-        <div
-          className="pointer-events-none absolute -bottom-32 -left-20 h-80 w-80 rounded-full bg-signal-500/15 blur-3xl"
-          aria-hidden
-        />
-        <div
-          className="pointer-events-none absolute inset-0 opacity-[0.05]"
-          aria-hidden
-          style={{
-            backgroundImage:
-              "linear-gradient(#fff 1px, transparent 1px), linear-gradient(90deg, #fff 1px, transparent 1px)",
-            backgroundSize: "44px 44px",
-          }}
-        />
-
-        <div className="relative mx-auto w-full max-w-md">
-          <Logo height={22} className="text-white/90" />
-
-          <p className="mt-8 text-[11px] font-semibold uppercase tracking-[0.18em] text-accent-300">
-            Primary · 9:41 AM
-          </p>
-
-          <InboxMock />
-
-          <p className="mt-7 max-w-sm text-base leading-relaxed text-white/70">
-            Sent from your Gmail. It lands like a note from a person — because it
-            is one. Merge fields fill in, follow-ups thread, opens and replies
-            come back to you.
-          </p>
-
-          <div className="mt-8 grid grid-cols-3 gap-5 border-t border-white/12 pt-6">
-            <Feature title="Your mailbox" sub="Real Gmail quota" />
-            <Feature title="Sequences" sub="Threaded follow-ups" />
-            <Feature title="Analytics" sub="Opens · clicks · replies" />
-          </div>
-        </div>
-      </div>
-    </main>
-  );
-}
-
-/** The signature: a mail-merge email shown as a real, personal inbox row. */
-function InboxMock() {
-  return (
-    <div className="mt-4 animate-fade-up overflow-hidden rounded-2xl bg-surface shadow-pop ring-1 ring-black/5">
-      <div className="flex items-center justify-between border-b border-line px-4 py-2.5">
-        <span className="text-[11px] font-semibold uppercase tracking-[0.12em] text-faint">
-          Inbox
-        </span>
-        <span className="text-[11px] font-medium text-faint">3 unread</span>
-      </div>
-
-      {/* The earned row — your personal email, unread, starred, at the top. */}
-      <div className="relative flex gap-3 bg-accent-50/70 px-4 py-3.5">
-        <span
-          className="absolute inset-y-0 left-0 w-[3px] bg-accent-600"
-          aria-hidden
-        />
-        <span
-          className="mt-1.5 h-2 w-2 shrink-0 rounded-full bg-signal-500"
-          aria-hidden
-        />
-        <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-accent-100 text-xs font-semibold text-accent-700">
-          JL
-        </span>
-        <div className="min-w-0 flex-1">
-          <div className="flex items-baseline justify-between gap-2">
-            <span className="truncate text-sm font-semibold text-ink">
-              Jordan Lee
-            </span>
-            <span className="shrink-0 text-[11px] font-medium text-faint">
-              9:41 AM
-            </span>
-          </div>
-          <div className="truncate text-sm font-medium text-ink">
-            Quick question,{" "}
-            <span className="rounded bg-accent-100 px-1 text-accent-700">
-              Ada
-            </span>
-          </div>
-          <div className="truncate text-body text-muted">
-            Saw you just shipped the new docs — wanted to ask how you…
-          </div>
-          <div className="mt-1.5 font-mono text-[11px] text-faint">
-            {"{{first_name}}"} → Ada
-          </div>
-        </div>
-        <StarIcon
-          className="mt-0.5 h-4 w-4 shrink-0 text-signal-500"
-          fill="currentColor"
-          strokeWidth={1.5}
-        />
-      </div>
-
-      {/* The robots, quieter — read, transactional, no spark. */}
-      {[
-        { from: "GitHub", subject: "[acme/web] 3 new pull requests", time: "8:02" },
-        { from: "Figma", subject: "Weekly digest for your team", time: "Tue" },
-      ].map((r) => (
-        <div
-          key={r.from}
-          className="flex gap-3 border-t border-line px-4 py-3"
-        >
-          <span className="mt-1.5 h-2 w-2 shrink-0 rounded-full bg-transparent" aria-hidden />
-          <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-subtle text-xs font-medium text-faint">
-            {r.from[0]}
-          </span>
-          <div className="min-w-0 flex-1">
-            <div className="flex items-baseline justify-between gap-2">
-              <span className="truncate text-sm text-muted">{r.from}</span>
-              <span className="shrink-0 text-[11px] font-medium text-faint">
-                {r.time}
-              </span>
-            </div>
-            <div className="truncate text-body text-faint">{r.subject}</div>
-          </div>
-        </div>
-      ))}
+      </footer>
     </div>
   );
 }
 
-function Feature({ title, sub }: { title: string; sub: string }) {
+function Feature({
+  icon: Icon,
+  title,
+  body,
+}: {
+  icon: React.ComponentType<{ className?: string; strokeWidth?: number }>;
+  title: string;
+  body: string;
+}) {
   return (
-    <div>
-      <div className="text-sm font-semibold text-white">{title}</div>
-      <div className="mt-0.5 text-[11px] font-medium text-white/55">{sub}</div>
+    <div className="rounded-2xl border border-line bg-surface p-5">
+      <Icon className="h-6 w-6 text-accent-600" strokeWidth={1.5} />
+      <h3 className="mt-3 text-base font-semibold text-ink">{title}</h3>
+      <p className="mt-1.5 text-sm leading-relaxed text-muted">{body}</p>
     </div>
+  );
+}
+
+function Step({
+  n,
+  title,
+  children,
+}: {
+  n: number;
+  title: string;
+  children: React.ReactNode;
+}) {
+  return (
+    <li className="list-none">
+      <span className="flex h-8 w-8 items-center justify-center rounded-full bg-accent-100 text-sm font-semibold text-accent-700">
+        {n}
+      </span>
+      <h3 className="mt-3 text-base font-semibold text-ink">{title}</h3>
+      <p className="mt-1.5 text-sm leading-relaxed text-muted">{children}</p>
+    </li>
   );
 }

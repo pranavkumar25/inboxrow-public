@@ -55,7 +55,7 @@ export async function getUser(): Promise<SessionUser | null> {
 /** For pages/actions that only need a signed-in user (e.g. onboarding). */
 export async function requireUser(): Promise<SessionUser> {
   const user = await getUser();
-  if (!user?.id) redirect("/");
+  if (!user?.id) redirect("/login");
   return user;
 }
 
@@ -131,7 +131,7 @@ export const getOrgContext = cache(async (): Promise<OrgContext | null> => {
  */
 export async function requireOrg(): Promise<OrgContext> {
   const user = await getUser();
-  if (!user?.id) redirect("/");
+  if (!user?.id) redirect("/login");
   const ctx = await getOrgContext();
   if (!ctx) redirect("/onboarding");
   return ctx;
@@ -145,7 +145,7 @@ export async function getOrgContextForApi(): Promise<OrgContext | null> {
 /** Gate platform-admin-only routes/actions. Returns the signed-in admin. */
 export async function requireAdmin(): Promise<SessionUser> {
   const user = await getUser();
-  if (!user?.id) redirect("/");
+  if (!user?.id) redirect("/login");
   if (!isAdminEmail(user.email)) redirect("/dashboard");
   return user;
 }
