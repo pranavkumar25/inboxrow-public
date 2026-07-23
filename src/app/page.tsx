@@ -18,19 +18,32 @@ export default async function Home() {
         <div className="w-full max-w-sm">
           <Brand height={28} />
 
-          <p className="eyebrow mt-12">Mail-merge &amp; sequencing</p>
+          <p className="eyebrow mt-12">InboxRow · Mail-merge &amp; sequencing</p>
           <h1 className="mt-3 text-[32px] font-semibold leading-[1.05] tracking-tightest text-ink sm:text-[40px] lg:text-[46px] lg:leading-[1.02]">
             Earn a row in
             <br />
             the inbox.
           </h1>
           <p className="mt-4 text-base leading-relaxed text-muted">
-            Send personalized campaigns and follow-up sequences from your team's
-            own Gmail — on your real deliverability and quota, never a
-            third-party relay.
+            InboxRow is an email campaign platform for teams: it sends
+            personalized mail-merge campaigns and automated follow-up sequences
+            from your own Gmail account — on your real deliverability and
+            sending quota, never a third-party relay — and tracks opens,
+            clicks, and replies in one dashboard.
           </p>
 
           <AuthForm mode="signin" googleEnabled={googleEnabled} />
+
+          <p className="mt-10 border-t border-line pt-5 text-[12px] leading-relaxed text-faint">
+            © {new Date().getFullYear()} InboxRow ·{" "}
+            <a href="/privacy" className="underline hover:text-ink">
+              Privacy Policy
+            </a>{" "}
+            ·{" "}
+            <a href="/terms" className="underline hover:text-ink">
+              Terms of Service
+            </a>
+          </p>
         </div>
       </div>
 
