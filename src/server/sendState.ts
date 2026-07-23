@@ -22,12 +22,28 @@ export const EXIT_STATUSES: ContactStatus[] = [
 ];
 
 /**
- * Hard ceiling on sends per Google account per day, across ALL of a user's
- * campaigns. Set safely under Gmail's ~1,500/day Apps Script limit so a single
- * mailbox is never pushed to the edge (the July incident hit this). The
- * per-campaign `dailyCap` is applied on top of this.
+ * Hard ceilings on sends per Google account per day, across ALL campaigns that
+ * account owns. Apps Script's real limits differ by account type — ~1,500
+ * recipients/day on Google Workspace but only ~100/day on consumer @gmail.com —
+ * so each tier is set safely under its true edge (the July incident hit this).
+ * The per-campaign `dailyCap` is applied on top.
  */
-export const ACCOUNT_DAILY_LIMIT = 1200;
+export const WORKSPACE_DAILY_LIMIT = 1200; // under Workspace's ~1,500/day
+export const CONSUMER_DAILY_LIMIT = 90; // under consumer Gmail's ~100/day
+
+/** True for personal Google accounts (@gmail.com / @googlemail.com). */
+export function isConsumerGmail(email?: string | null): boolean {
+  return /@(gmail|googlemail)\.com$/i.test((email ?? "").trim());
+}
+
+/** The daily ceiling for whichever account type is doing the sending. When the
+ *  sender's address is unknown, assume consumer — the safe (lower) bound. */
+export function accountDailyLimit(senderEmail?: string | null): number {
+  if (!senderEmail) return CONSUMER_DAILY_LIMIT;
+  return isConsumerGmail(senderEmail)
+    ? CONSUMER_DAILY_LIMIT
+    : WORKSPACE_DAILY_LIMIT;
+}
 
 /** Default pacing gap between individual sends (seconds). */
 export const SEND_GAP_SECONDS = 10;

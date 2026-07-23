@@ -18,6 +18,7 @@ import {
 import { requireOrg } from "@/server/auth-helpers";
 import { prisma } from "@/server/db";
 import { configHealth } from "@/server/config";
+import { isConsumerGmail } from "@/server/sendState";
 import { cn, formatNumber, pct } from "@/lib/utils";
 import {
   Stat,
@@ -145,6 +146,25 @@ export default async function CampaignDetail({
     : null;
   const health = configHealth();
 
+  // The owner's Google sending connection — provisioning + sending run under it.
+  // Surfaced BEFORE the user hits "Provision" so a missing connection is a
+  // guided setup step, and consumer @gmail.com senders see their real quota.
+  const senderConn = campaign.createdById
+    ? await prisma.googleSendingConnection.findUnique({
+        where: {
+          organizationId_userId: {
+            organizationId: org.id,
+            userId: campaign.createdById,
+          },
+        },
+        select: { googleEmail: true },
+      })
+    : null;
+  const googleMissing = !provisioned && !senderConn;
+  const consumerSender = senderConn
+    ? isConsumerGmail(senderConn.googleEmail)
+    : false;
+
   const contactRows: ContactRow[] = contacts.map((c) => ({
     id: c.id,
     email: c.email,
@@ -218,6 +238,40 @@ export default async function CampaignDetail({
           {health.reason}
           {provisioned &&
             " Once the live domain is set, click Re-sync settings to push it into this campaign's Sheet."}
+        </Banner>
+      )}
+
+      {/* Google not connected — the blocking setup step, surfaced with a CTA
+          before the user ever hits Provision and gets a raw error. */}
+      {googleMissing && (
+        <Banner
+          icon={ExclamationTriangleIcon}
+          tone="strong"
+          title="Connect your Google account to go live"
+          action={
+            <ButtonLink href="/settings/google" variant="accent" size="sm">
+              Connect Google
+              <ArrowTopRightOnSquareIcon className="h-4 w-4" strokeWidth={1.5} />
+            </ButtonLink>
+          }
+        >
+          Provisioning creates this campaign's Sheet + sender script in your
+          Drive and sends from your own Gmail. Link your Google account once in
+          Settings → Google, then come back and provision.
+        </Banner>
+      )}
+
+      {/* Consumer @gmail.com sender — set the real quota expectation. */}
+      {consumerSender && (
+        <Banner
+          icon={EnvelopeIcon}
+          tone="strong"
+          title="Personal Gmail account — around 100 emails/day"
+        >
+          {senderConn?.googleEmail} is a personal @gmail.com account, which
+          Google limits to roughly 100 recipients per day from Apps Script (we
+          pace to 90 to protect the account). The 1,500/day limit requires
+          sending from a Google Workspace account.
         </Banner>
       )}
 

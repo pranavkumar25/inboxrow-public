@@ -5,7 +5,7 @@ import { trackingBaseUrl } from "@/server/config";
 import { renderSend } from "@/server/campaignRender";
 import {
   TERMINAL_STATUSES,
-  ACCOUNT_DAILY_LIMIT,
+  accountDailyLimit,
   BATCH_SIZE,
   SEND_GAP_SECONDS,
   CLAIM_TTL_MS,
@@ -64,7 +64,22 @@ export async function GET(req: Request, { params }: Ctx) {
   }
 
   // Daily budget: whichever cap bites first — this campaign's, the whole
-  // account's shared Gmail limit, or one batch.
+  // account's shared Gmail limit, or one batch. The account limit depends on
+  // the SENDER's account type: ~1,500/day on Workspace but only ~100/day on
+  // consumer @gmail.com, so resolve the owner's connected address first.
+  const senderConn = campaign.createdById
+    ? await prisma.googleSendingConnection.findUnique({
+        where: {
+          organizationId_userId: {
+            organizationId: campaign.organizationId,
+            userId: campaign.createdById,
+          },
+        },
+        select: { googleEmail: true },
+      })
+    : null;
+  const senderDailyLimit = accountDailyLimit(senderConn?.googleEmail);
+
   const dayStart = startOfUtcDay(now);
   const [campaignSentToday, accountSentToday] = await Promise.all([
     prisma.event.count({
@@ -86,7 +101,7 @@ export async function GET(req: Request, { params }: Ctx) {
   ]);
   const budget = Math.min(
     campaign.dailyCap - campaignSentToday,
-    ACCOUNT_DAILY_LIMIT - accountSentToday,
+    senderDailyLimit - accountSentToday,
     BATCH_SIZE,
   );
   if (budget <= 0) return NextResponse.json(empty);

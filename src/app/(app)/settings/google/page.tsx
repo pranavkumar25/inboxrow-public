@@ -1,5 +1,6 @@
 import { requireOrg } from "@/server/auth-helpers";
 import { getGoogleStatus } from "@/server/google/status";
+import { isConsumerGmail } from "@/server/sendState";
 import { connectRedirectUri } from "@/server/google/credentials";
 import {
   saveOrgGoogleCredentialsAction,
@@ -72,6 +73,18 @@ export default async function GoogleSettingsPage({
               <span className="font-medium text-ink">{status.memberEmail}</span>.
               Campaigns you own send from this mailbox, on its own daily quota.
             </p>
+            {isConsumerGmail(status.memberEmail) && (
+              <div className="mt-4 rounded-lg border border-warning-text/20 bg-warning-tint px-3 py-2.5 text-sm leading-relaxed text-ink">
+                <span className="font-semibold">
+                  Personal Gmail: ~100 emails/day.
+                </span>{" "}
+                Google limits personal @gmail.com accounts to roughly 100
+                recipients per day from Apps Script (we pace to 90 to protect
+                your account). The 1,500/day limit requires a{" "}
+                <span className="font-medium">Google Workspace</span> account —
+                connect one to raise your quota.
+              </div>
+            )}
             <div className="mt-4 flex gap-2">
               <a href="/api/google/connect" className={buttonClass("secondary", "sm")}>
                 Reconnect
