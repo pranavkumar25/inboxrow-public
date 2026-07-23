@@ -3,9 +3,22 @@ import "./tokens.css";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "inboxrow — earn a row in the inbox",
+  metadataBase: new URL("https://app.inboxrow.com"),
+  applicationName: "inboxrow",
+  title: {
+    default: "inboxrow — email campaigns from your own Gmail",
+    template: "%s · inboxrow",
+  },
   description:
-    "Send personalized campaigns and follow-up sequences from your own Gmail — on your own deliverability and quota.",
+    "inboxrow is an email campaign platform: send personalized mail-merge campaigns and automated follow-up sequences from your own Gmail, with open, click, and reply tracking.",
+  openGraph: {
+    siteName: "inboxrow",
+    title: "inboxrow — email campaigns from your own Gmail",
+    description:
+      "Send personalized mail-merge campaigns and automated follow-up sequences from your own Gmail, with open, click, and reply tracking.",
+    url: "https://app.inboxrow.com",
+    type: "website",
+  },
 };
 
 export default function RootLayout({
