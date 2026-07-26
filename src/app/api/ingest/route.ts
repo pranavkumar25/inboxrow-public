@@ -16,6 +16,8 @@ const schema = z.object({
   email: z.string().optional(),
   stepOrder: z.union([z.number(), z.string()]).nullable().optional(),
   threadId: z.string().nullable().optional(),
+  // RFC Message-ID of the initial send, so follow-ups can be threaded server-side.
+  messageId: z.string().nullable().optional(),
   error: z.string().nullable().optional(),
 });
 
@@ -50,6 +52,7 @@ export async function POST(req: Request) {
     type: d.type,
     stepOrder: d.stepOrder != null ? Number(d.stepOrder) : null,
     threadId: d.threadId ?? null,
+    messageId: d.messageId ?? null,
     error: d.error ?? null,
   });
 

@@ -4,6 +4,7 @@ import { getOrgContextForApi } from "@/server/auth-helpers";
 import { prisma } from "@/server/db";
 import { getSendingClientForCampaign } from "@/server/google/client";
 import { updateConfigValue } from "@/server/google/sheetSync";
+import { deleteCampaignResources } from "@/server/google/cleanup";
 
 type Ctx = { params: Promise<{ id: string }> };
 
@@ -80,6 +81,14 @@ export async function DELETE(_req: Request, { params }: Ctx) {
   });
   if (!existing) {
     return NextResponse.json({ error: "not found" }, { status: 404 });
+  }
+  // Remove the sender's Google Sheet + Apps Script before dropping the row, so a
+  // deleted campaign doesn't orphan the sending engine in their Drive.
+  // Best-effort: a Drive failure must not block deleting the campaign.
+  try {
+    await deleteCampaignResources(id);
+  } catch {
+    // swallow — the row delete below still proceeds; the orphan can be swept later
   }
   await prisma.campaign.delete({ where: { id } });
   return NextResponse.json({ ok: true });

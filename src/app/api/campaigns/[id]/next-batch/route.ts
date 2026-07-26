@@ -3,6 +3,8 @@ import { prisma } from "@/server/db";
 import { verifyCampaignSecret } from "@/server/crypto";
 import { trackingBaseUrl } from "@/server/config";
 import { renderSend } from "@/server/campaignRender";
+import { buildRawMime } from "@/server/mime";
+import { maybeCompleteCampaign } from "@/server/events";
 import {
   TERMINAL_STATUSES,
   accountDailyLimit,
@@ -149,7 +151,15 @@ export async function GET(req: Request, { params }: Ctx) {
     ],
     take: budget,
   });
-  if (!due.length) return NextResponse.json(empty);
+  if (!due.length) {
+    // Nothing due. If every contact has also left the sequence, the campaign is
+    // finished — flip it to COMPLETED so cleanup can reclaim its script. This
+    // runs every poll, so it closes any race the event-path completion misses.
+    // (Contacts merely waiting on a follow-up delay are still non-terminal, so
+    // this won't complete a campaign mid-sequence.)
+    await maybeCompleteCampaign(id);
+    return NextResponse.json(empty);
+  }
 
   // Claim them, then re-read exactly the rows this request stamped (claimedAt
   // === now) so concurrent polls can't ship the same contact twice.
@@ -165,7 +175,11 @@ export async function GET(req: Request, { params }: Ctx) {
   });
 
   const base = trackingBaseUrl();
+  // The address the script's Gmail should send as: a verified send-as alias if
+  // set, else the sender's own connected Gmail (empty ⇒ Gmail's default).
+  const fromAddr = campaign.fromAlias ?? senderConn?.googleEmail ?? "";
   const sends = [];
+  let completedAny = false;
   for (const c of claimed) {
     const step =
       c.currentStep > 0
@@ -190,6 +204,7 @@ export async function GET(req: Request, { params }: Ctx) {
             }
           : { claimedAt: null, status: "COMPLETED", nextSendAt: null },
       });
+      if (!next) completedAny = true;
       continue;
     }
 
@@ -198,15 +213,40 @@ export async function GET(req: Request, { params }: Ctx) {
       trackOpens: true,
       trackClicks: true,
     });
-    if (rendered) sends.push(rendered);
-    else {
+    if (rendered) {
+      // Assemble the full message here. The script receives an opaque `raw` blob
+      // and just hands it to Gmail — no subject, HTML, or threading logic on the
+      // client. Follow-ups thread via the contact's captured root Message-ID.
+      const raw = buildRawMime({
+        to: rendered.email,
+        subject: rendered.subject,
+        html: rendered.html,
+        plain: rendered.plain,
+        fromAddr,
+        fromName: campaign.fromName,
+        inReplyTo: rendered.isFollowup ? c.messageId : null,
+      });
+      sends.push({
+        contactId: rendered.contactId,
+        email: rendered.email,
+        stepOrder: rendered.stepOrder,
+        isFollowup: rendered.isFollowup,
+        threadId: rendered.threadId,
+        raw,
+      });
+    } else {
       // Step no longer exists — don't strand the claim.
       await prisma.contact.update({
         where: { id: c.id },
         data: { claimedAt: null, status: "COMPLETED", nextSendAt: null },
       });
+      completedAny = true;
     }
   }
+
+  // If a contact finished via one of the edge paths above, the campaign may now
+  // be fully done — flip it to COMPLETED so the cleanup cron can reclaim it.
+  if (completedAny) await maybeCompleteCampaign(id);
 
   return NextResponse.json({ gapSeconds: SEND_GAP_SECONDS, sends });
 }
