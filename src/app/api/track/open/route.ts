@@ -1,4 +1,5 @@
 import { recordTrackingEvent } from "@/server/events";
+import { verifySignature } from "@/server/crypto";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -14,12 +15,21 @@ export async function GET(req: Request) {
   const campaignId = searchParams.get("c");
   const contactId = searchParams.get("u");
   const step = searchParams.get("s");
+  const sig = searchParams.get("sig");
 
-  if (campaignId && contactId) {
+  // Only record for a validly-signed pixel, so opens can't be forged by
+  // replaying c/u/step. Always return the pixel regardless (never leak whether
+  // the signature checked out).
+  const signed =
+    !!campaignId &&
+    !!contactId &&
+    verifySignature(`open:${campaignId}:${contactId}:${step ?? ""}`, sig);
+
+  if (signed) {
     try {
       await recordTrackingEvent({
-        campaignId,
-        contactId,
+        campaignId: campaignId!,
+        contactId: contactId!,
         type: "OPEN",
         stepOrder: step ? Number(step) : null,
       });

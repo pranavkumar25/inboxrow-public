@@ -58,9 +58,10 @@ export const BATCH_SIZE = 20;
  */
 export const CLAIM_TTL_MS = 10 * 60 * 1000;
 
-/** Start of the current UTC day — the window we count daily sends against. */
-export function startOfUtcDay(now: Date = new Date()): Date {
-  return new Date(
-    Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()),
-  );
-}
+/**
+ * The rolling window daily send caps are counted against. Gmail / Apps Script
+ * quotas replenish on a rolling ~24h basis, so a fixed UTC-midnight reset would
+ * let a sender burst up to ~2× the cap across the boundary — count the last 24h
+ * instead.
+ */
+export const DAILY_WINDOW_MS = 24 * 60 * 60 * 1000;

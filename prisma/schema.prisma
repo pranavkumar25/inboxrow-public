@@ -228,12 +228,21 @@ model Campaign {
   unsubscribeHtml String?        @db.Text
   spreadsheetId   String?
   scriptId        String?
+  // Per-campaign secret the bound Apps Script sends as X-Ingest-Secret. Minted
+  // at provision time and written only into THIS campaign's Sheet, so a secret
+  // leaked from one campaign can never authenticate calls for another. Replaces
+  // the old single global INGEST_SECRET for the campaign-scoped webhooks.
+  ingestSecret    String?
   // Web-app deployment URL of the bound script. Opening it (in an in-app popup)
   // runs the sender's one-time Gmail consent + trigger install — no Sheet menu.
   scriptWebAppUrl String?
   // Set when the script's doGet reports back that the sender has authorized;
   // drives the "authorize sending" → "sending live" flip on the campaign page.
   authorizedAt    DateTime?
+  // Set once the resource-cleanup cron has deleted this campaign's Google Sheet
+  // + Apps Script from the sender's Drive (after completion + a grace period).
+  // Idempotency guard so the cron never re-attempts an already-cleaned campaign.
+  resourcesDeletedAt DateTime?
   steps           SequenceStep[]
   contacts        Contact[]
   events          Event[]
@@ -268,6 +277,10 @@ model Contact {
   status      ContactStatus @default(QUEUED)
   currentStep Int           @default(0)
   threadId    String? // Gmail thread, for reply detection + threaded follow-ups
+  // RFC Message-ID of this contact's INITIAL send. The server uses it to build
+  // In-Reply-To / References on follow-ups so they thread on the recipient's
+  // side — captured once, reported back by the script after the first send.
+  messageId   String?
   lastSentAt  DateTime?
   // Server-owned send scheduling (pull model). nextSendAt = when currentStep is
   // due (null = due now); claimedAt = handed to a sender run, cleared on result.

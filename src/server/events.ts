@@ -17,6 +17,28 @@ function syncAudience(
 const RANK: Record<string, number> = { QUEUED: 0, SENT: 1, OPENED: 2, CLICKED: 3 };
 const TERMINAL: ContactStatus[] = TERMINAL_STATUSES;
 
+/**
+ * Flip a campaign to COMPLETED once every contact has left the sequence (all in
+ * a terminal status). Only an ACTIVE campaign is auto-completed — PAUSED / DRAFT
+ * are left alone, and an audience-less campaign is never completed. This is the
+ * signal the resource-cleanup cron keys off to delete the sender's Google Sheet
+ * + Apps Script after a grace period, so the sending engine doesn't linger in
+ * their Drive once the work is done.
+ */
+export async function maybeCompleteCampaign(campaignId: string): Promise<void> {
+  const remaining = await prisma.contact.count({
+    where: { campaignId, status: { notIn: TERMINAL } },
+  });
+  if (remaining > 0) return;
+  const total = await prisma.contact.count({ where: { campaignId } });
+  if (total === 0) return; // never auto-complete a campaign with no audience yet
+  const done = await prisma.campaign.updateMany({
+    where: { id: campaignId, status: "ACTIVE" },
+    data: { status: "COMPLETED" },
+  });
+  if (done.count) void broadcastCampaignChange(campaignId);
+}
+
 /** Open/click hits from the tracking pixel + wrapped links. */
 export async function recordTrackingEvent(opts: {
   campaignId: string;
@@ -78,6 +100,10 @@ export async function recordIngestEvent(body: {
   type: "SENT" | "REPLY" | "FAILED" | "BOUNCE";
   stepOrder?: number | null;
   threadId?: string | null;
+  // RFC Message-ID of the initial send, reported by the script so the server can
+  // build threaded follow-ups (In-Reply-To / References) without the script
+  // having to assemble any MIME itself.
+  messageId?: string | null;
   error?: string | null;
 }) {
   await prisma.event.create({
@@ -116,6 +142,7 @@ export async function recordIngestEvent(body: {
       where: { id: contact.id },
       data: { ...release, status: exitStatus[body.type] },
     });
+    await maybeCompleteCampaign(body.campaignId);
     return;
   }
 
@@ -127,11 +154,23 @@ export async function recordIngestEvent(body: {
   }
 
   const sentStep = body.stepOrder ?? contact.currentStep;
+
+  // Idempotency: a retried/duplicate SENT for a step the contact has already
+  // advanced PAST would otherwise skip the follow-up they're currently waiting
+  // on. If we've already moved beyond this step, just release the claim.
+  if (body.stepOrder != null && body.stepOrder < contact.currentStep) {
+    await prisma.contact.update({ where: { id: contact.id }, data: release });
+    return;
+  }
+
   const nextStep = await prisma.sequenceStep.findFirst({
     where: { campaignId: body.campaignId, stepOrder: { gt: sentStep } },
     orderBy: { stepOrder: "asc" },
   });
   const threadId = body.threadId ?? contact.threadId;
+  // Persist the initial send's Message-ID once, so every later follow-up threads
+  // on the recipient's side (In-Reply-To / References) — built server-side.
+  const messageId = contact.messageId ?? body.messageId ?? null;
 
   if (nextStep) {
     // Follow-up becomes due after its delay — this is the DB-owned schedule.
@@ -143,6 +182,7 @@ export async function recordIngestEvent(body: {
         status: "SENT",
         lastSentAt: new Date(),
         threadId,
+        messageId,
         currentStep: nextStep.stepOrder,
         nextSendAt,
       },
@@ -156,8 +196,10 @@ export async function recordIngestEvent(body: {
         status: "COMPLETED",
         lastSentAt: new Date(),
         threadId,
+        messageId,
         nextSendAt: null,
       },
     });
+    await maybeCompleteCampaign(body.campaignId);
   }
 }

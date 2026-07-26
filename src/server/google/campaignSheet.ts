@@ -2,6 +2,7 @@ import { type Auth } from "googleapis";
 import { sheetsClient, scriptClient } from "@/server/google/client";
 import { prisma } from "@/server/db";
 import { trackingBaseUrl } from "@/server/config";
+import { randomSecret } from "@/server/crypto";
 import { APPS_SCRIPT_CODE, APPS_SCRIPT_MANIFEST } from "@/server/google/appsScriptSource";
 
 type CampaignConfig = {
@@ -16,6 +17,7 @@ type CampaignConfig = {
   subject: string;
   bodyHtml: string;
   status: string;
+  ingestSecret: string | null;
 };
 
 /**
@@ -37,7 +39,7 @@ export function campaignConfigRows(
     // and renders each mail — the script only sends, one at a time.
     ["nextBatchUrl", baseUrl ? `${baseUrl}/api/campaigns/${campaign.id}/next-batch` : ""],
     ["threadsUrl", baseUrl ? `${baseUrl}/api/campaigns/${campaign.id}/threads-to-check` : ""],
-    ["ingestSecret", process.env.INGEST_SECRET ?? ""],
+    ["ingestSecret", campaign.ingestSecret ?? ""],
     ["fromAlias", campaign.fromAlias ?? ""],
     ["fromName", campaign.fromName ?? ""],
     ["timezone", campaign.timezone],
@@ -70,8 +72,19 @@ export async function resyncCampaignConfig(
   if (!campaign) throw new Error("Campaign not found");
   if (!campaign.spreadsheetId) throw new Error("Campaign is not provisioned yet");
 
+  // Mint a per-campaign ingest secret if this campaign predates them (or somehow
+  // lost one), so the re-synced Sheet carries a secret the webhooks will accept.
+  let ingestSecret = campaign.ingestSecret;
+  if (!ingestSecret) {
+    ingestSecret = randomSecret();
+    await prisma.campaign.update({
+      where: { id: campaign.id },
+      data: { ingestSecret },
+    });
+  }
+
   const baseUrl = trackingBaseUrl();
-  const rows = campaignConfigRows(campaign, baseUrl);
+  const rows = campaignConfigRows({ ...campaign, ingestSecret }, baseUrl);
   const sheets = sheetsClient(auth);
 
   // Clear then rewrite so stale keys never linger.

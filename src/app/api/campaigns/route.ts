@@ -11,20 +11,27 @@ const stepSchema = z.object({
   bodyHtml: z.string().nullable().optional(),
 });
 
-const createSchema = z.object({
-  name: z.string().min(1),
-  subject: z.string().min(1),
-  bodyHtml: z.string().min(1),
-  fromAlias: z.string().nullable().optional(),
-  fromName: z.string().nullable().optional(),
-  timezone: z.string().default("UTC"),
-  sendWindowStart: z.number().int().min(0).max(23).default(9),
-  sendWindowEnd: z.number().int().min(1).max(24).default(17),
-  dailyCap: z.number().int().min(1).default(500),
-  unsubscribeHtml: z.string().nullable().optional(),
-  steps: z.array(stepSchema).default([]),
-  contacts: z.array(contactSchema).default([]),
-});
+const createSchema = z
+  .object({
+    name: z.string().min(1),
+    subject: z.string().min(1),
+    bodyHtml: z.string().min(1),
+    fromAlias: z.string().nullable().optional(),
+    fromName: z.string().nullable().optional(),
+    timezone: z.string().default("UTC"),
+    sendWindowStart: z.number().int().min(0).max(23).default(9),
+    sendWindowEnd: z.number().int().min(1).max(24).default(17),
+    dailyCap: z.number().int().min(1).default(500),
+    unsubscribeHtml: z.string().nullable().optional(),
+    steps: z.array(stepSchema).default([]),
+    contacts: z.array(contactSchema).default([]),
+  })
+  // The send engine only sends while start <= hour < end; if end <= start the
+  // window is empty and the campaign would silently never send. Reject it here.
+  .refine((d) => d.sendWindowEnd > d.sendWindowStart, {
+    message: "Send window end must be after its start",
+    path: ["sendWindowEnd"],
+  });
 
 /**
  * Turn a Zod failure into one sentence that names the field(s) at fault, e.g.

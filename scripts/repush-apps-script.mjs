@@ -44,8 +44,8 @@ async function scriptClientForUser(userId) {
     throw new Error("No linked Google account for user " + userId);
   }
   const oauth2 = new google.auth.OAuth2(
-    process.env.AUTH_GOOGLE_ID,
-    process.env.AUTH_GOOGLE_SECRET,
+    process.env.GOOGLE_CLIENT_ID,
+    process.env.GOOGLE_CLIENT_SECRET,
   );
   oauth2.setCredentials({
     access_token: account.access_token ?? undefined,
