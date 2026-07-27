@@ -150,9 +150,9 @@ export default async function DashboardPage() {
       ? "No sends in the last two weeks"
       : `${formatNumber(sentThisWeek)} this week vs ${formatNumber(sentLastWeek)} last week`;
 
-  // The attention queue: campaigns that exist but can't send yet.
+  // The attention queue: campaigns that are provisioned but can't send yet.
   const needsAuth = campaigns.filter(
-    (c) => c.spreadsheetId && !c.authorizedAt && c.status !== "COMPLETED",
+    (c) => c.scriptId && !c.authorizedAt && c.status !== "COMPLETED",
   );
 
   const health = configHealth();

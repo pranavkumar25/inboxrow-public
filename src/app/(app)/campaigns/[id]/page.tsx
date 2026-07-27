@@ -137,7 +137,9 @@ export default async function CampaignDetail({
   }
   const chartData = Array.from(byDay.values());
 
-  const provisioned = Boolean(campaign.spreadsheetId);
+  // "Provisioned" = the sending script exists. New campaigns are a standalone
+  // Apps Script (no Sheet); only legacy campaigns still carry a spreadsheetId.
+  const provisioned = Boolean(campaign.scriptId);
   const authorized = Boolean(campaign.authorizedAt);
   const live = authorized && campaign.status === "ACTIVE";
   const setupPending = !provisioned || !authorized;

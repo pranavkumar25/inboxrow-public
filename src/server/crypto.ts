@@ -73,6 +73,33 @@ export function randomSecret(): string {
   return randomBytes(24).toString("base64url");
 }
 
+// ─── Column-level encryption for mixed (legacy plaintext + new ciphertext) ──
+// Used to encrypt BetterAuth `account` OAuth tokens at rest via a Prisma client
+// extension (see server/db.ts). Ciphertext is tagged with a version prefix so a
+// row written before encryption was enabled (plaintext) is left untouched on
+// read — letting the change roll out over a table with mixed rows.
+const FIELD_PREFIX = "enc:v1:";
+
+/** Encrypt a nullable DB field value. Idempotent (won't double-encrypt) and
+ *  null/empty-safe, so it's safe to run over every write. */
+export function encryptField<T extends string | null | undefined>(value: T): T {
+  if (value == null || value === "") return value;
+  if (value.startsWith(FIELD_PREFIX)) return value; // already encrypted
+  return (FIELD_PREFIX + encrypt(value)) as T;
+}
+
+/** Inverse of encryptField. A value without the prefix is assumed legacy
+ *  plaintext and returned unchanged; an undecryptable one is returned as-is
+ *  rather than throwing into a caller (e.g. BetterAuth) that can't handle it. */
+export function decryptField<T extends string | null | undefined>(value: T): T {
+  if (value == null || !value.startsWith(FIELD_PREFIX)) return value;
+  try {
+    return decrypt(value.slice(FIELD_PREFIX.length)) as T;
+  } catch {
+    return value;
+  }
+}
+
 /**
  * HMAC tag for tamper-proofing public links (tracking pixels, click redirects,
  * unsubscribe). Fails closed: without a signing key we cannot produce or verify

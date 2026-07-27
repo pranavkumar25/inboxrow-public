@@ -1,6 +1,7 @@
 import { type Auth, type script_v1 } from "googleapis";
 import { scriptClient, getSendingClientForCampaign } from "@/server/google/client";
-import { APPS_SCRIPT_CODE, APPS_SCRIPT_MANIFEST } from "@/server/google/appsScriptSource";
+import { scriptFiles } from "@/server/google/campaignSheet";
+import { trackingBaseUrl } from "@/server/config";
 import { prisma } from "@/server/db";
 
 /**
@@ -64,7 +65,7 @@ export async function ensureAuthorizerUrl(
 ): Promise<string> {
   const campaign = await prisma.campaign.findFirst({
     where: { id: campaignId, organizationId: orgId },
-    select: { scriptWebAppUrl: true, scriptId: true },
+    select: { id: true, scriptWebAppUrl: true, scriptId: true, ingestSecret: true },
   });
   if (!campaign) throw new Error("Campaign not found");
   if (campaign.scriptWebAppUrl) return campaign.scriptWebAppUrl;
@@ -75,16 +76,12 @@ export async function ensureAuthorizerUrl(
 
   // Campaigns provisioned before the popup existed have a script without doGet
   // or the `webapp` manifest, so the version we're about to snapshot would have
-  // no web-app entry point. Re-push the current engine first to self-heal them
-  // (triggers + prior authorization persist across content updates).
+  // no web-app entry point. Re-push the current engine (with its config header)
+  // first to self-heal them (triggers + prior authorization persist across
+  // content updates).
   await script.projects.updateContent({
     scriptId: campaign.scriptId,
-    requestBody: {
-      files: [
-        { name: "appsscript", type: "JSON", source: APPS_SCRIPT_MANIFEST },
-        { name: "Code", type: "SERVER_JS", source: APPS_SCRIPT_CODE },
-      ],
-    },
+    requestBody: { files: scriptFiles(campaign, trackingBaseUrl()) },
   });
 
   const url = await createAuthorizerWebApp(script, campaign.scriptId);

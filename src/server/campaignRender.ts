@@ -130,13 +130,19 @@ export function renderSend(
 
   let subjectTpl: string;
   let bodyTpl: string;
+  // A follow-up with no subject of its own replies within the thread reusing the
+  // original subject as "Re: …" — the server now builds that (it used to be the
+  // script reading the thread's last message).
+  let deriveReSubject = false;
   if (!isFollowup) {
     subjectTpl = campaign.subject;
     bodyTpl = campaign.bodyHtml;
   } else {
     const s = steps.find((x) => x.stepOrder === step);
     if (!s) return null; // step no longer exists — skip this contact
-    subjectTpl = s.subject ?? ""; // empty subject = reply in the same thread
+    const hasOwnSubject = s.subject != null && s.subject !== "";
+    subjectTpl = hasOwnSubject ? s.subject! : campaign.subject;
+    deriveReSubject = !hasOwnSubject;
     bodyTpl = s.bodyHtml ?? "";
   }
 
@@ -157,7 +163,8 @@ export function renderSend(
       : "",
   };
 
-  const subject = renderTemplate(subjectTpl, data);
+  let subject = renderTemplate(subjectTpl, data);
+  if (deriveReSubject && !/^\s*re:/i.test(subject)) subject = `Re: ${subject}`;
   let html = renderTemplate(bodyTpl, data);
   if (opts.trackClicks && opts.baseUrl) {
     html = wrapLinks(html, opts.baseUrl, campaign.id, contact.id);

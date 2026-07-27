@@ -15,12 +15,12 @@ export async function POST(_req: Request, { params }: Ctx) {
   const { id } = await params;
   const campaign = await prisma.campaign.findFirst({
     where: { id, organizationId: ctx.org.id },
-    select: { id: true, spreadsheetId: true },
+    select: { id: true, scriptId: true },
   });
   if (!campaign) {
     return NextResponse.json({ error: "not found" }, { status: 404 });
   }
-  if (campaign.spreadsheetId) {
+  if (campaign.scriptId) {
     return NextResponse.json(
       { error: "already provisioned" },
       { status: 409 },
@@ -29,7 +29,7 @@ export async function POST(_req: Request, { params }: Ctx) {
 
   try {
     // Provisions under the campaign owner's (createdById) connected Google
-    // account, so the Sheet + bound script live in their Drive and send on
+    // account, so the standalone script lives in their Drive and sends on
     // their Gmail quota.
     const client = await getSendingClientForCampaign(id);
     const result = await provisionCampaign(client, id);

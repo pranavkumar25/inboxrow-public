@@ -1,17 +1,14 @@
 import { type Auth } from "googleapis";
 import { Prisma } from "@prisma/client";
-import { sheetsClient, scriptClient } from "@/server/google/client";
+import { scriptClient } from "@/server/google/client";
 import { prisma } from "@/server/db";
-import { APPS_SCRIPT_CODE, APPS_SCRIPT_MANIFEST } from "@/server/google/appsScriptSource";
-import { campaignConfigRows } from "@/server/google/campaignSheet";
+import { scriptFiles } from "@/server/google/campaignSheet";
 import { createAuthorizerWebApp } from "@/server/google/authorizer";
 import { trackingBaseUrl } from "@/server/config";
 import { randomSecret } from "@/server/crypto";
 
 export type ProvisionResult = {
-  spreadsheetId: string;
   scriptId: string;
-  spreadsheetUrl: string;
   scriptWebAppUrl: string | null;
 };
 
@@ -29,13 +26,15 @@ export class ProvisionConflictError extends Error {
 
 /**
  * Provision a campaign into the sender's Drive:
- *   1. create a Google Sheet (Config / Sequence / Contacts tabs)
- *   2. write config + sequence + contacts
- *   3. create a bound Apps Script and push the sending engine
+ *   1. create a STANDALONE Apps Script (no Sheet — nothing browsable in Drive)
+ *   2. push the sending engine with this campaign's config baked into the code
+ *   3. deploy it as a web app for the in-app authorize popup
  *   4. persist ids + flip the campaign to ACTIVE
  *
- * The sender still authorizes the script once (Sheet menu → Campaign →
- * Authorize) before sending begins.
+ * There is no Sheet: the config (API URLs + ingest secret) lives in an injected
+ * `CFG` header, and all sending logic is server-side — so the script that lands
+ * in the user's account holds no reusable know-how. The sender authorizes it
+ * once (in-app popup) before sending begins.
  */
 export async function provisionCampaign(
   auth: Auth.OAuth2Client,
@@ -51,12 +50,12 @@ export async function provisionCampaign(
   if (!campaign) throw new Error("Campaign not found");
 
   // Atomically claim the campaign before touching Google. Only a DRAFT with no
-  // Sheet yet can be claimed, and the claim flips it out of DRAFT, so two
+  // script yet can be claimed, and the claim flips it out of DRAFT, so two
   // concurrent / double-fired provision calls can't both proceed — exactly one
-  // wins and the rest get a conflict. This is what prevents orphan Sheets +
-  // Apps Scripts (each with its own triggers) sending duplicate mail.
+  // wins and the rest get a conflict. This is what prevents orphan Apps Scripts
+  // (each with its own triggers) sending duplicate mail.
   const claim = await prisma.campaign.updateMany({
-    where: { id: campaignId, status: "DRAFT", spreadsheetId: null },
+    where: { id: campaignId, status: "DRAFT", scriptId: null },
     data: { status: "PROVISIONING" },
   });
   if (claim.count !== 1) throw new ProvisionConflictError();
@@ -66,7 +65,7 @@ export async function provisionCampaign(
   } catch (err) {
     // Release the claim so the Provision button can retry after a real failure.
     await prisma.campaign.updateMany({
-      where: { id: campaignId, status: "PROVISIONING", spreadsheetId: null },
+      where: { id: campaignId, status: "PROVISIONING", scriptId: null },
       data: { status: "DRAFT" },
     });
     throw err;
@@ -77,107 +76,30 @@ async function runProvision(
   auth: Auth.OAuth2Client,
   campaign: CampaignWithRelations,
 ): Promise<ProvisionResult> {
-  const sheets = sheetsClient(auth);
   const script = scriptClient(auth);
 
   // Per-campaign ingest secret: minted here (reused if a prior partial provision
-  // already set one) and written only into THIS campaign's Sheet, so the webhook
+  // already set one) and baked only into THIS campaign's script, so the webhook
   // auth is scoped to this campaign and can't be replayed against another org's.
   const ingestSecret = campaign.ingestSecret ?? randomSecret();
-
-  // 1) Spreadsheet with three tabs.
-  const created = await sheets.spreadsheets.create({
-    requestBody: {
-      properties: { title: `Campaign — ${campaign.name}` },
-      sheets: [
-        { properties: { title: "Config" } },
-        { properties: { title: "Sequence" } },
-        { properties: { title: "Contacts" } },
-      ],
-    },
-  });
-  const spreadsheetId = created.data.spreadsheetId;
-  if (!spreadsheetId) throw new Error("Failed to create spreadsheet");
-  const spreadsheetUrl =
-    created.data.spreadsheetUrl ??
-    `https://docs.google.com/spreadsheets/d/${spreadsheetId}`;
-
-  // 2) Write Config / Sequence / Contacts.
   const base = trackingBaseUrl();
-  const configRows = campaignConfigRows(
-    { ...campaign, status: "ACTIVE", ingestSecret },
-    base,
-  );
 
-  const sequenceRows: (string | number)[][] = [
-    ["stepOrder", "delayDays", "condition", "subject", "bodyHtml"],
-    [0, 0, "ALWAYS", campaign.subject, campaign.bodyHtml], // initial email
-    ...campaign.steps.map((s) => [
-      s.stepOrder,
-      s.delayDays,
-      s.condition,
-      s.subject ?? "",
-      s.bodyHtml ?? "",
-    ]),
-  ];
-
-  const contactRows: (string | number)[][] = [
-    [
-      "contactId", "email", "firstName", "lastName", "company", "fieldsJson",
-      "status", "currentStep", "threadId", "lastSentAt", "nextSendAt", "error",
-    ],
-    ...campaign.contacts.map((c) => [
-      c.id,
-      c.email,
-      c.firstName ?? "",
-      c.lastName ?? "",
-      c.company ?? "",
-      c.fields ? JSON.stringify(c.fields) : "",
-      "QUEUED",
-      0,
-      "",
-      "",
-      "",
-      "",
-    ]),
-  ];
-
-  await sheets.spreadsheets.values.batchUpdate({
-    spreadsheetId,
-    requestBody: {
-      valueInputOption: "RAW",
-      data: [
-        { range: "Config!A1", values: configRows },
-        { range: "Sequence!A1", values: sequenceRows },
-        { range: "Contacts!A1", values: contactRows },
-      ],
-    },
-  });
-
-  // 3) Bound Apps Script + push the engine.
+  // 1) Standalone Apps Script (no parentId ⇒ no container Sheet).
   const project = await script.projects.create({
-    requestBody: {
-      title: `Campaign Script — ${campaign.name}`,
-      parentId: spreadsheetId,
-    },
+    requestBody: { title: `Campaign Script — ${campaign.name}` },
   });
   const scriptId = project.data.scriptId;
   if (!scriptId) throw new Error("Failed to create Apps Script project");
 
+  // 2) Push the engine with the config header baked in.
   await script.projects.updateContent({
     scriptId,
-    requestBody: {
-      files: [
-        { name: "appsscript", type: "JSON", source: APPS_SCRIPT_MANIFEST },
-        { name: "Code", type: "SERVER_JS", source: APPS_SCRIPT_CODE },
-      ],
-    },
+    requestBody: { files: scriptFiles({ ...campaign, ingestSecret }, base) },
   });
 
-  // 3b) Publish the script as a web app so the sender can authorize sending from
-  // an in-app popup instead of the Sheet menu. Non-fatal: if the deployment
-  // fails, the campaign is still fully provisioned and the Sheet-menu authorize
-  // remains as a fallback — the UI ensures the URL lazily on first use.
+  // 3) Publish as a web app so the sender authorizes sending from an in-app
+  // popup. Non-fatal: if the deployment fails the campaign is still provisioned
+  // and the UI ensures the URL lazily on first use.
   let scriptWebAppUrl: string | null = null;
   try {
     scriptWebAppUrl = await createAuthorizerWebApp(script, scriptId);
@@ -185,11 +107,11 @@ async function runProvision(
     // swallow — see note above; provisioning must not fail on the popup URL.
   }
 
-  // 4) Persist + activate.
+  // 4) Persist + activate. spreadsheetId stays null — there is no Sheet.
   await prisma.campaign.update({
     where: { id: campaign.id },
-    data: { spreadsheetId, scriptId, scriptWebAppUrl, ingestSecret, status: "ACTIVE" },
+    data: { scriptId, scriptWebAppUrl, ingestSecret, status: "ACTIVE" },
   });
 
-  return { spreadsheetId, scriptId, spreadsheetUrl, scriptWebAppUrl };
+  return { scriptId, scriptWebAppUrl };
 }
