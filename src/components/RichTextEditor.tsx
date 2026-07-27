@@ -15,14 +15,17 @@ export function RichTextEditor({
 }) {
   const ref = useRef<HTMLDivElement>(null);
 
-  // Initialize the editable region once; afterwards it's uncontrolled so the
-  // caret never jumps. The parent stays in sync via onInput.
+  // Sync the editable region from `value` on mount AND whenever the prop changes
+  // — but only while the editor isn't focused, so a programmatic change (loading
+  // a template, a parent reset) is reflected without ever yanking the caret
+  // mid-typing (the parent already mirrors keystrokes via onInput).
   useEffect(() => {
-    if (ref.current && ref.current.innerHTML !== value) {
-      ref.current.innerHTML = value || "";
+    const el = ref.current;
+    if (!el) return;
+    if (document.activeElement !== el && el.innerHTML !== value) {
+      el.innerHTML = value || "";
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [value]);
 
   function emit() {
     if (ref.current) onChange(ref.current.innerHTML);

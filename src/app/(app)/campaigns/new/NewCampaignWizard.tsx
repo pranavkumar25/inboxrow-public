@@ -431,11 +431,14 @@ export function NewCampaignWizard({
       ? subject.trim() !== "" && bodyHtml.trim() !== ""
       : subjectColumn !== "" && bodyColumn !== "";
 
+  // An empty window (end <= start) would make the engine never send — block it.
+  const windowValid = sendWindowEnd > sendWindowStart;
+
   const canNext =
     (step === 0 && name.trim().length > 0) ||
     (step === 1 && emailMapped && contactCount > 0) ||
     (step === 2 && composeReady) ||
-    step === 3 ||
+    (step === 3 && windowValid) ||
     step === 4;
 
   const submitting = phase !== "idle";
@@ -689,6 +692,12 @@ export function NewCampaignWizard({
                   />
                 </Field>
               </div>
+              {!windowValid && (
+                <p className="text-xs leading-relaxed text-red-500">
+                  “Send until” must be later than “Send from” — otherwise the
+                  window is empty and the campaign would never send.
+                </p>
+              )}
               <div className="space-y-2 rounded-xl border border-line bg-canvas/60 p-4">
                 <p className="text-xs leading-relaxed text-muted">
                   The engine only sends between these hours in the selected

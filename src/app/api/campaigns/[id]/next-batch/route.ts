@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/server/db";
-import { verifyIngestSecret } from "@/server/crypto";
+import { verifyCampaignSecret } from "@/server/crypto";
 import { trackingBaseUrl } from "@/server/config";
 import { renderSend } from "@/server/campaignRender";
 import {
@@ -9,7 +9,7 @@ import {
   BATCH_SIZE,
   SEND_GAP_SECONDS,
   CLAIM_TTL_MS,
-  startOfUtcDay,
+  DAILY_WINDOW_MS,
 } from "@/server/sendState";
 
 export const runtime = "nodejs";
@@ -40,10 +40,6 @@ function localHour(tz: string, now: Date): number {
  * the script just sends it, paced one at a time.
  */
 export async function GET(req: Request, { params }: Ctx) {
-  if (!verifyIngestSecret(req.headers.get("x-ingest-secret"))) {
-    return NextResponse.json({ error: "unauthorized" }, { status: 401 });
-  }
-
   const { id } = await params;
   const now = new Date();
   const empty = { gapSeconds: SEND_GAP_SECONDS, sends: [] };
@@ -52,8 +48,15 @@ export async function GET(req: Request, { params }: Ctx) {
     where: { id },
     include: { steps: { orderBy: { stepOrder: "asc" } } },
   });
-  if (!campaign) {
-    return NextResponse.json({ error: "not found" }, { status: 404 });
+
+  // Auth is scoped to THIS campaign's own secret — a secret from another
+  // campaign's Sheet can't be replayed here. Missing campaign and wrong secret
+  // are both reported as 401 so ids can't be enumerated.
+  if (
+    !campaign ||
+    !verifyCampaignSecret(campaign.ingestSecret, req.headers.get("x-ingest-secret"))
+  ) {
+    return NextResponse.json({ error: "unauthorized" }, { status: 401 });
   }
 
   // Gate: only send for ACTIVE campaigns, inside the local send window.
@@ -80,35 +83,57 @@ export async function GET(req: Request, { params }: Ctx) {
     : null;
   const senderDailyLimit = accountDailyLimit(senderConn?.googleEmail);
 
-  const dayStart = startOfUtcDay(now);
-  const [campaignSentToday, accountSentToday] = await Promise.all([
-    prisma.event.count({
-      where: { campaignId: id, type: "SENT", createdAt: { gte: dayStart } },
-    }),
-    prisma.event.count({
-      where: {
-        type: "SENT",
-        // The per-Gmail-account daily cap: sum sends across every campaign owned
-        // by the SAME sender (createdById = the Google account that sends), since
-        // that mailbox's quota is shared across their campaigns. Different
-        // members of the same org each have their own independent quota.
-        campaign: campaign.createdById
-          ? { createdById: campaign.createdById }
-          : { id },
-        createdAt: { gte: dayStart },
-      },
-    }),
-  ]);
+  // Rolling 24h window, not the UTC calendar day: Gmail/Apps Script quotas are a
+  // rolling day, so counting since UTC-midnight would reset the cap mid-day and
+  // let a sender ship up to ~2× the cap straddling the boundary.
+  const windowStart = new Date(now.getTime() - DAILY_WINDOW_MS);
+  const claimExpiry = new Date(now.getTime() - CLAIM_TTL_MS);
+  // A live claim (a contact handed out but not yet reported SENT) is an
+  // in-flight send that hasn't produced its SENT event yet. Count it against the
+  // budget too, or overlapping polls during the send window can over-issue.
+  const accountScope = campaign.createdById
+    ? { createdById: campaign.createdById }
+    : { id };
+  const [campaignSent, accountSent, campaignInFlight, accountInFlight] =
+    await Promise.all([
+      prisma.event.count({
+        where: { campaignId: id, type: "SENT", createdAt: { gte: windowStart } },
+      }),
+      prisma.event.count({
+        where: {
+          type: "SENT",
+          // The per-Gmail-account daily cap: sum sends across every campaign owned
+          // by the SAME sender (createdById = the Google account that sends), since
+          // that mailbox's quota is shared across their campaigns. Different
+          // members of the same org each have their own independent quota.
+          campaign: accountScope,
+          createdAt: { gte: windowStart },
+        },
+      }),
+      prisma.contact.count({
+        where: {
+          campaignId: id,
+          claimedAt: { gte: claimExpiry },
+          status: { notIn: TERMINAL_STATUSES },
+        },
+      }),
+      prisma.contact.count({
+        where: {
+          campaign: accountScope,
+          claimedAt: { gte: claimExpiry },
+          status: { notIn: TERMINAL_STATUSES },
+        },
+      }),
+    ]);
   const budget = Math.min(
-    campaign.dailyCap - campaignSentToday,
-    senderDailyLimit - accountSentToday,
+    campaign.dailyCap - campaignSent - campaignInFlight,
+    senderDailyLimit - accountSent - accountInFlight,
     BATCH_SIZE,
   );
   if (budget <= 0) return NextResponse.json(empty);
 
   // Find due, unclaimed contacts (claim expires after CLAIM_TTL so a stalled
   // run never strands a contact).
-  const claimExpiry = new Date(now.getTime() - CLAIM_TTL_MS);
   const due = await prisma.contact.findMany({
     where: {
       campaignId: id,

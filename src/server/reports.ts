@@ -54,8 +54,12 @@ export async function getReport(organizationId: string): Promise<ReportData> {
   const ids = campaigns.map((c) => c.id);
   const nameById = new Map(campaigns.map((c) => [c.id, c.name]));
 
-  const since = Date.now() - 30 * DAY;
-  const sinceDate = new Date(since);
+  // 30-day window ENDING today. Buckets are the days [today-29 … today], matching
+  // emptyReport(); the query lower bound reaches back far enough to catch every
+  // event that lands in the first bucket regardless of local/UTC day boundaries.
+  const now = Date.now();
+  const bucketDays = Array.from({ length: 30 }, (_, i) => dayStr(now - (29 - i) * DAY));
+  const sinceDate = new Date(now - 30 * DAY);
 
   const [
     byType,
@@ -155,8 +159,8 @@ export async function getReport(organizationId: string): Promise<ReportData> {
 
   // ── 30-day engagement series ──
   const buckets = new Map<string, { sent: number; opens: number; clicks: number }>();
-  for (let i = 0; i < 30; i++) {
-    buckets.set(dayStr(since + i * DAY), { sent: 0, opens: 0, clicks: 0 });
+  for (const day of bucketDays) {
+    buckets.set(day, { sent: 0, opens: 0, clicks: 0 });
   }
   for (const e of recentEvents) {
     const key = dayStr(e.createdAt.getTime());
@@ -174,10 +178,11 @@ export async function getReport(organizationId: string): Promise<ReportData> {
     const key = dayStr(s.subscribedAt.getTime());
     gainedByDay.set(key, (gainedByDay.get(key) ?? 0) + 1);
   }
-  const audienceGrowthSeries = Array.from({ length: 30 }, (_, i) => {
-    const date = dayStr(since + i * DAY);
-    return { date, gained: gainedByDay.get(date) ?? 0, lost: 0 };
-  });
+  const audienceGrowthSeries = bucketDays.map((date) => ({
+    date,
+    gained: gainedByDay.get(date) ?? 0,
+    lost: 0,
+  }));
 
   // ── Top links from click metadata ──
   const linkCounts = new Map<string, number>();

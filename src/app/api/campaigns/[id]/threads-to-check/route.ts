@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/server/db";
-import { verifyIngestSecret } from "@/server/crypto";
+import { verifyCampaignSecret } from "@/server/crypto";
 import { TERMINAL_STATUSES } from "@/server/sendState";
 
 export const runtime = "nodejs";
@@ -17,11 +17,20 @@ const MAX_THREADS = 200;
  * BOUNCE back to /api/ingest, which auto-exits them from follow-ups.
  */
 export async function GET(req: Request, { params }: Ctx) {
-  if (!verifyIngestSecret(req.headers.get("x-ingest-secret"))) {
+  const { id } = await params;
+
+  // Scope auth to this campaign's own secret (see next-batch for the rationale).
+  const campaign = await prisma.campaign.findUnique({
+    where: { id },
+    select: { ingestSecret: true },
+  });
+  if (
+    !campaign ||
+    !verifyCampaignSecret(campaign.ingestSecret, req.headers.get("x-ingest-secret"))
+  ) {
     return NextResponse.json({ error: "unauthorized" }, { status: 401 });
   }
 
-  const { id } = await params;
   const contacts = await prisma.contact.findMany({
     where: {
       campaignId: id,

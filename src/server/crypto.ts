@@ -42,20 +42,63 @@ export function decrypt(payload: string): string {
   ]).toString("utf8");
 }
 
-/**
- * Constant-time check used to authenticate the Apps Script -> app ingest
- * webhook (X-Ingest-Secret header).
- */
-export function verifyIngestSecret(provided: string | null): boolean {
-  const expected = process.env.INGEST_SECRET ?? "";
-  if (!provided || !expected) return false;
-  const a = Buffer.from(provided);
-  const b = Buffer.from(expected);
-  return a.length === b.length && timingSafeEqual(a, b);
+/** Constant-time string compare that also tolerates unequal lengths. */
+function safeEqual(a: string, b: string): boolean {
+  const ba = Buffer.from(a);
+  const bb = Buffer.from(b);
+  return ba.length === bb.length && timingSafeEqual(ba, bb);
 }
 
-/** HMAC tag for tamper-proofing tracking links, if we want signed pixels. */
+/**
+ * Constant-time check used to authenticate the Apps Script -> app ingest
+ * webhook (X-Ingest-Secret header) against a SPECIFIC campaign's secret.
+ *
+ * Each campaign gets its own random `ingestSecret` at provision time (stored on
+ * the Campaign row and written into that campaign's own Google Sheet), so a
+ * secret read from one org's Sheet can never authenticate a call scoped to
+ * another org's campaign. `expected` is null for a campaign provisioned before
+ * per-campaign secrets existed — such a campaign must be re-synced (which mints
+ * one) before its script can talk to the API again; we fail closed until then.
+ */
+export function verifyCampaignSecret(
+  expected: string | null | undefined,
+  provided: string | null,
+): boolean {
+  if (!expected || !provided) return false;
+  return safeEqual(provided, expected);
+}
+
+/** A URL-safe random secret (used for per-campaign ingest secrets). */
+export function randomSecret(): string {
+  return randomBytes(24).toString("base64url");
+}
+
+/**
+ * HMAC tag for tamper-proofing public links (tracking pixels, click redirects,
+ * unsubscribe). Fails closed: without a signing key we cannot produce or verify
+ * a tag, so link signing/verification must not silently degrade to "".
+ */
+function signingKey(): string {
+  const secret = process.env.INGEST_SECRET || process.env.BETTER_AUTH_SECRET;
+  if (!secret) {
+    throw new Error(
+      "No signing key: set INGEST_SECRET (or BETTER_AUTH_SECRET) to sign links.",
+    );
+  }
+  return secret;
+}
+
+/** Full-length HMAC-SHA256 tag (hex) for `value`. */
 export function sign(value: string): string {
-  const secret = process.env.INGEST_SECRET ?? "";
-  return createHmac("sha256", secret).update(value).digest("hex").slice(0, 16);
+  return createHmac("sha256", signingKey()).update(value).digest("hex");
+}
+
+/** Constant-time verification of a `sign()` tag. Never throws on a bad tag. */
+export function verifySignature(value: string, provided: string | null): boolean {
+  if (!provided) return false;
+  try {
+    return safeEqual(provided, sign(value));
+  } catch {
+    return false;
+  }
 }

@@ -47,10 +47,8 @@ export async function getSendingClient(
     expiry_date: conn.expiresAt ? conn.expiresAt.getTime() : undefined,
   });
 
-  // Persist rotated tokens (re-encrypted) so a refreshed access/refresh token
-  // survives to the next request.
-  oauth2.on("tokens", async (tokens) => {
-    await prisma.googleSendingConnection.update({
+  const persistTokens = (tokens: Auth.Credentials) =>
+    prisma.googleSendingConnection.update({
       where: { id: conn.id },
       data: {
         ...(tokens.access_token
@@ -64,7 +62,30 @@ export async function getSendingClient(
           : {}),
       },
     });
+
+  // Best-effort backup for any refresh the library does mid-call. It's fire-and-
+  // forget by nature (an event handler), so guard it — an un-awaited throw here
+  // would surface as an unhandled rejection on serverless.
+  oauth2.on("tokens", (tokens) => {
+    void persistTokens(tokens).catch(() => {});
   });
+
+  // Proactively refresh + AWAIT the write when the access token is missing or
+  // about to expire. On serverless (Vercel) the function can freeze/return
+  // before the fire-and-forget `tokens` handler's write lands, permanently
+  // losing a rotated refresh token and forcing re-consent — so do it inline.
+  const expiresAtMs = conn.expiresAt?.getTime() ?? 0;
+  const needsRefresh = !conn.accessToken || expiresAtMs < Date.now() + 60_000;
+  if (needsRefresh && conn.refreshToken) {
+    try {
+      const { credentials } = await oauth2.refreshAccessToken();
+      oauth2.setCredentials(credentials);
+      await persistTokens(credentials);
+    } catch {
+      // Fall through with the stored credentials; the caller's first Google API
+      // call will surface a hard auth error if the refresh token is truly dead.
+    }
+  }
 
   return oauth2;
 }

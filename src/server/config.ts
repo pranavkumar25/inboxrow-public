@@ -7,10 +7,11 @@
  * single most common reason a campaign's analytics stay empty.
  */
 export function trackingBaseUrl(): string {
-  return (process.env.TRACKING_BASE_URL || process.env.AUTH_URL || "").replace(
-    /\/+$/,
-    "",
-  );
+  return (
+    process.env.TRACKING_BASE_URL ||
+    process.env.BETTER_AUTH_URL ||
+    ""
+  ).replace(/\/+$/, "");
 }
 
 /** True only for a non-local, publicly reachable https URL. */

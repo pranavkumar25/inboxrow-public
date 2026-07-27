@@ -35,8 +35,10 @@ export default async function DomainsSettingsPage() {
     },
     {
       key: "Google OAuth",
-      ok: Boolean(process.env.AUTH_GOOGLE_ID && process.env.AUTH_GOOGLE_SECRET),
-      value: process.env.AUTH_GOOGLE_ID ? "configured" : "(not set)",
+      ok: Boolean(
+        process.env.GOOGLE_CLIENT_ID && process.env.GOOGLE_CLIENT_SECRET,
+      ),
+      value: process.env.GOOGLE_CLIENT_ID ? "configured" : "(not set)",
       hint: "Lets users sign in and lets the app provision the campaign Sheet + script.",
     },
   ];

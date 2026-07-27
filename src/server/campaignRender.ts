@@ -7,6 +7,7 @@
  * stays the single source of truth and per-recipient merge stays consistent.
  */
 import type { Campaign, Contact, SequenceStep } from "@prisma/client";
+import { sign } from "@/server/crypto";
 
 /** One ready-to-send email handed to the Apps Script. */
 export type RenderedSend = {
@@ -22,10 +23,32 @@ export type RenderedSend = {
 
 const MERGE = /\{\{\s*([\w.]+)\s*\}\}/g;
 
+/** Escape a merge VALUE for safe insertion into HTML. The template itself is
+ *  trusted author HTML; only the substituted contact data is escaped, so a
+ *  poisoned CSV cell can't inject markup/links into every rendered email. */
+function escapeHtml(value: string): string {
+  return value
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
 function renderTemplate(tpl: string, data: Record<string, unknown>): string {
   return String(tpl).replace(MERGE, (_, key: string) =>
-    data[key] != null ? String(data[key]) : "",
+    data[key] != null ? escapeHtml(String(data[key])) : "",
   );
+}
+
+/** Tracking-link signatures bind (campaign, contact, and — for clicks — the
+ *  exact destination) so opens/clicks can't be forged and the click redirect
+ *  can't be swapped to an attacker URL (open-redirect abuse of our domain). */
+function clickSig(campaignId: string, contactId: string, url: string): string {
+  return sign(`click:${campaignId}:${contactId}:${url}`);
+}
+function openSig(campaignId: string, contactId: string, step: number): string {
+  return sign(`open:${campaignId}:${contactId}:${step}`);
 }
 
 function wrapLinks(
@@ -37,7 +60,9 @@ function wrapLinks(
   return html.replace(/href="(https?:\/\/[^"]+)"/g, (_, url: string) => {
     return `href="${base}/api/track/click?c=${encodeURIComponent(
       campaignId,
-    )}&u=${encodeURIComponent(contactId)}&url=${encodeURIComponent(url)}"`;
+    )}&u=${encodeURIComponent(contactId)}&url=${encodeURIComponent(
+      url,
+    )}&sig=${clickSig(campaignId, contactId, url)}"`;
   });
 }
 
@@ -51,7 +76,16 @@ function openPixel(
     campaignId,
   )}&u=${encodeURIComponent(contactId)}&s=${encodeURIComponent(
     String(stepOrder),
-  )}" width="1" height="1" alt="" style="display:none">`;
+  )}&sig=${openSig(campaignId, contactId, stepOrder)}" width="1" height="1" alt="" style="display:none">`;
+}
+
+/** Signed one-click unsubscribe URL, exposed to templates as {{unsubscribeUrl}}. */
+function unsubscribeUrl(base: string, campaignId: string, contactId: string): string {
+  return `${base}/api/unsubscribe?c=${encodeURIComponent(
+    campaignId,
+  )}&u=${encodeURIComponent(contactId)}&sig=${sign(
+    `unsub:${campaignId}:${contactId}`,
+  )}`;
 }
 
 function stripHtml(html: string): string {
@@ -116,6 +150,11 @@ export function renderSend(
     lastName: contact.lastName ?? "",
     company: contact.company ?? "",
     ...fields,
+    // A signed, self-scoped unsubscribe link the footer can embed via
+    // {{unsubscribeUrl}}. Set last so a CSV column can't override it.
+    unsubscribeUrl: opts.baseUrl
+      ? unsubscribeUrl(opts.baseUrl, campaign.id, contact.id)
+      : "",
   };
 
   const subject = renderTemplate(subjectTpl, data);
@@ -126,7 +165,10 @@ export function renderSend(
   if (opts.trackOpens && opts.baseUrl) {
     html += openPixel(opts.baseUrl, campaign.id, contact.id, step);
   }
-  if (campaign.unsubscribeHtml) html += String(campaign.unsubscribeHtml);
+  // Footer runs through the template engine too, so {{unsubscribeUrl}} resolves.
+  if (campaign.unsubscribeHtml) {
+    html += renderTemplate(String(campaign.unsubscribeHtml), data);
+  }
 
   return {
     contactId: contact.id,

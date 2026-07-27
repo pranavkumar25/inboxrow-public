@@ -15,23 +15,31 @@ import {
  * a plain email/password user can still connect Google for sending.
  */
 
+/** Short-lived cookie binding the OAuth connect flow to the initiating browser. */
+export const CONNECT_NONCE_COOKIE = "g_connect_nonce";
+
+type StatePayload = { orgId: string; userId: string; nonce: string };
+
 /** Tamper-proof `state`: base64url(JSON) + "." + HMAC, tying the callback to
- *  the org + member that started it. */
-function encodeState(payload: { orgId: string; userId: string }): string {
+ *  the org + member that started it, plus a per-flow nonce that must match a
+ *  cookie set in the initiating browser (defeats account-linking CSRF). */
+function encodeState(payload: StatePayload): string {
   const body = Buffer.from(JSON.stringify(payload)).toString("base64url");
   return `${body}.${sign(body)}`;
 }
 
-export function decodeState(
-  state: string | null,
-): { orgId: string; userId: string } | null {
+export function decodeState(state: string | null): StatePayload | null {
   if (!state) return null;
   const [body, mac] = state.split(".");
   if (!body || !mac || sign(body) !== mac) return null;
   try {
     const parsed = JSON.parse(Buffer.from(body, "base64url").toString("utf8"));
-    if (typeof parsed?.orgId === "string" && typeof parsed?.userId === "string") {
-      return { orgId: parsed.orgId, userId: parsed.userId };
+    if (
+      typeof parsed?.orgId === "string" &&
+      typeof parsed?.userId === "string" &&
+      typeof parsed?.nonce === "string"
+    ) {
+      return { orgId: parsed.orgId, userId: parsed.userId, nonce: parsed.nonce };
     }
   } catch {
     // fall through
@@ -39,10 +47,12 @@ export function decodeState(
   return null;
 }
 
-/** Build the Google consent URL to link a member's sending account. */
+/** Build the Google consent URL to link a member's sending account. `nonce` is
+ *  echoed in the signed state and must equal the cookie the caller also sets. */
 export async function buildConnectUrl(
   orgId: string,
   userId: string,
+  nonce: string,
 ): Promise<string> {
   const { clientId, clientSecret } = await getOrgOAuthClient(orgId);
   const oauth2 = new google.auth.OAuth2(
@@ -55,20 +65,37 @@ export async function buildConnectUrl(
     prompt: "consent", // force refresh_token issuance on re-consent
     include_granted_scopes: true,
     scope: SENDING_SCOPES,
-    state: encodeState({ orgId, userId }),
+    state: encodeState({ orgId, userId, nonce }),
   });
 }
 
 export type ConnectResult = { orgId: string; googleEmail: string };
 
-/** Exchange the callback code for tokens and persist the member's connection. */
+/**
+ * Exchange the callback code for tokens and persist the member's connection.
+ *
+ * `expected` binds the callback to the browser + session that started the flow:
+ *   - cookieNonce must equal the nonce carried in the (server-signed) state, and
+ *   - sessionUserId must equal the userId in the state.
+ * Without this a signed consent URL for the ATTACKER's {orgId,userId} could be
+ * sent to a victim, whose Google tokens would then be stored under the
+ * attacker's connection — a Gmail-takeover account-linking CSRF.
+ */
 export async function handleConnectCallback(
   code: string,
   state: string | null,
+  expected: { cookieNonce: string | null; sessionUserId: string | null },
 ): Promise<ConnectResult> {
   const decoded = decodeState(state);
   if (!decoded) throw new Error("Invalid or tampered OAuth state");
-  const { orgId, userId } = decoded;
+  const { orgId, userId, nonce } = decoded;
+
+  if (!expected.cookieNonce || expected.cookieNonce !== nonce) {
+    throw new Error("OAuth state nonce did not match the initiating browser");
+  }
+  if (!expected.sessionUserId || expected.sessionUserId !== userId) {
+    throw new Error("OAuth callback session does not match the initiating user");
+  }
 
   const { clientId, clientSecret } = await getOrgOAuthClient(orgId);
   const oauth2 = new google.auth.OAuth2(

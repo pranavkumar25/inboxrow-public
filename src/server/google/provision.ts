@@ -6,6 +6,7 @@ import { APPS_SCRIPT_CODE, APPS_SCRIPT_MANIFEST } from "@/server/google/appsScri
 import { campaignConfigRows } from "@/server/google/campaignSheet";
 import { createAuthorizerWebApp } from "@/server/google/authorizer";
 import { trackingBaseUrl } from "@/server/config";
+import { randomSecret } from "@/server/crypto";
 
 export type ProvisionResult = {
   spreadsheetId: string;
@@ -79,6 +80,11 @@ async function runProvision(
   const sheets = sheetsClient(auth);
   const script = scriptClient(auth);
 
+  // Per-campaign ingest secret: minted here (reused if a prior partial provision
+  // already set one) and written only into THIS campaign's Sheet, so the webhook
+  // auth is scoped to this campaign and can't be replayed against another org's.
+  const ingestSecret = campaign.ingestSecret ?? randomSecret();
+
   // 1) Spreadsheet with three tabs.
   const created = await sheets.spreadsheets.create({
     requestBody: {
@@ -98,7 +104,10 @@ async function runProvision(
 
   // 2) Write Config / Sequence / Contacts.
   const base = trackingBaseUrl();
-  const configRows = campaignConfigRows({ ...campaign, status: "ACTIVE" }, base);
+  const configRows = campaignConfigRows(
+    { ...campaign, status: "ACTIVE", ingestSecret },
+    base,
+  );
 
   const sequenceRows: (string | number)[][] = [
     ["stepOrder", "delayDays", "condition", "subject", "bodyHtml"],
@@ -179,7 +188,7 @@ async function runProvision(
   // 4) Persist + activate.
   await prisma.campaign.update({
     where: { id: campaign.id },
-    data: { spreadsheetId, scriptId, scriptWebAppUrl, status: "ACTIVE" },
+    data: { spreadsheetId, scriptId, scriptWebAppUrl, ingestSecret, status: "ACTIVE" },
   });
 
   return { spreadsheetId, scriptId, spreadsheetUrl, scriptWebAppUrl };

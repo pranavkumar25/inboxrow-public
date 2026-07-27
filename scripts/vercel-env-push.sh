@@ -37,15 +37,22 @@ push() { # name value
   done
 }
 
-# Copied verbatim from .env.local.
-for v in AUTH_SECRET TOKEN_ENCRYPTION_KEY INGEST_SECRET DATABASE_URL DIRECT_URL \
-         AUTH_GOOGLE_ID AUTH_GOOGLE_SECRET ADMIN_EMAILS \
+# Copied verbatim from .env.local. Names MUST match what the code reads
+# (grep 'process.env' in src/) — BetterAuth wants BETTER_AUTH_*, Google login
+# wants GOOGLE_CLIENT_*, and transactional email needs the LOOPS_* vars.
+for v in BETTER_AUTH_SECRET TOKEN_ENCRYPTION_KEY INGEST_SECRET DATABASE_URL DIRECT_URL \
+         GOOGLE_CLIENT_ID GOOGLE_CLIENT_SECRET ADMIN_EMAILS \
+         LOOPS_API_KEY LOOPS_TRANSACTIONAL_VERIFICATION_ID \
+         LOOPS_TRANSACTIONAL_RESET_ID LOOPS_TRANSACTIONAL_INVITE_ID \
+         REQUIRE_EMAIL_VERIFICATION \
          NEXT_PUBLIC_SUPABASE_URL NEXT_PUBLIC_SUPABASE_ANON_KEY; do
   push "$v" "$(getval "$v")"
 done
 
-# Public-domain vars — the whole point of deploying.
-push AUTH_URL "$DOMAIN"
+# Public-domain vars — the whole point of deploying. BETTER_AUTH_URL is what
+# auth.ts uses to build verification/reset/invite links; without it invite
+# links come out relative.
+push BETTER_AUTH_URL "$DOMAIN"
 push TRACKING_BASE_URL "$DOMAIN"
 
 echo "Done. Next:  npx vercel --prod"

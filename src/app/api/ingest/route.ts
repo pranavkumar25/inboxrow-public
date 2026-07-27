@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { verifyIngestSecret } from "@/server/crypto";
+import { prisma } from "@/server/db";
+import { verifyCampaignSecret } from "@/server/crypto";
 import { recordIngestEvent, recordAuthorized } from "@/server/events";
 
 export const runtime = "nodejs";
@@ -19,15 +20,24 @@ const schema = z.object({
 });
 
 export async function POST(req: Request) {
-  if (!verifyIngestSecret(req.headers.get("x-ingest-secret"))) {
-    return NextResponse.json({ error: "unauthorized" }, { status: 401 });
-  }
-
   const parsed = schema.safeParse(await req.json());
   if (!parsed.success) {
     return NextResponse.json({ error: parsed.error.flatten() }, { status: 400 });
   }
   const d = parsed.data;
+
+  // Authenticate against the target campaign's OWN secret so a secret leaked
+  // from one campaign's Sheet can't forge events for another org's campaign.
+  const campaign = await prisma.campaign.findUnique({
+    where: { id: d.campaignId },
+    select: { ingestSecret: true },
+  });
+  if (
+    !campaign ||
+    !verifyCampaignSecret(campaign.ingestSecret, req.headers.get("x-ingest-secret"))
+  ) {
+    return NextResponse.json({ error: "unauthorized" }, { status: 401 });
+  }
 
   if (d.type === "AUTHORIZED") {
     await recordAuthorized(d.campaignId);

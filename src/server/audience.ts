@@ -695,7 +695,7 @@ export async function upsertAudienceFromContacts(
 export async function recordAudienceEngagement(input: {
   organizationId: string;
   email: string;
-  type: "OPEN" | "CLICK" | "SENT" | "REPLY" | "FAILED" | "BOUNCE";
+  type: "OPEN" | "CLICK" | "SENT" | "REPLY" | "FAILED" | "BOUNCE" | "UNSUBSCRIBE";
 }): Promise<void> {
   const email = input.email.trim().toLowerCase();
   if (!email) return;
@@ -733,6 +733,10 @@ export async function recordAudienceEngagement(input: {
     case "BOUNCE":
       if (reachable && sub.opens === 0 && sub.clicks === 0)
         data.status = "BOUNCED";
+      break;
+    case "UNSUBSCRIBE":
+      // Always honor an unsubscribe, regardless of prior status.
+      data.status = "UNSUBSCRIBED";
       break;
   }
   await prisma.subscriber.update({ where: { id: sub.id }, data });
