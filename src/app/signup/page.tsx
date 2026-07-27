@@ -1,7 +1,10 @@
 import { redirect } from "next/navigation";
+import Link from "next/link";
 import { getUser } from "@/server/auth-helpers";
 import { AuthForm } from "@/components/auth/AuthForm";
-import { Brand } from "@/components/layout/Brand";
+import { AuthLayout } from "@/components/auth/AuthLayout";
+
+export const metadata = { title: "Create your account" };
 
 export default async function SignUpPage() {
   const user = await getUser();
@@ -11,17 +14,29 @@ export default async function SignUpPage() {
   );
 
   return (
-    <main className="flex min-h-dvh items-center justify-center bg-subtle px-6 py-16">
-      <div className="w-full max-w-sm rounded-2xl bg-white p-8 shadow-pop ring-1 ring-black/5">
-        <Brand height={26} />
-        <h1 className="mt-8 text-2xl font-semibold tracking-tight text-ink">
-          Create your account
-        </h1>
-        <p className="mt-2 text-sm text-muted">
-          You'll set up (or join) your organization next.
-        </p>
-        <AuthForm mode="signup" googleEnabled={googleEnabled} />
-      </div>
-    </main>
+    <AuthLayout
+      eyebrow="Get started"
+      title="Create your account"
+      subtitle="Set up your team in minutes. You'll create or join your organization next — no credit card required."
+      footer={
+        <>
+          <Link href="/" className="hover:text-ink">
+            ← Back to home
+          </Link>
+          <span aria-hidden>·</span>
+          <span>© {new Date().getFullYear()} inboxrow</span>
+          <span aria-hidden>·</span>
+          <Link href="/privacy" className="hover:text-ink">
+            Privacy
+          </Link>
+          <span aria-hidden>·</span>
+          <Link href="/terms" className="hover:text-ink">
+            Terms
+          </Link>
+        </>
+      }
+    >
+      <AuthForm mode="signup" googleEnabled={googleEnabled} />
+    </AuthLayout>
   );
 }
