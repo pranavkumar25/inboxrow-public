@@ -113,7 +113,11 @@ function getMailer(): MailerConfig | null {
   return cached;
 }
 
-async function send(to: string, email: RenderedEmail): Promise<void> {
+async function send(
+  to: string,
+  email: RenderedEmail,
+  opts: { unsubscribeUrl?: string } = {},
+): Promise<void> {
   const mailer = getMailer();
   if (!mailer) {
     console.warn("[email] mailer not configured — skipping email to", to);
@@ -121,6 +125,15 @@ async function send(to: string, email: RenderedEmail): Promise<void> {
   }
 
   try {
+    // Tells well-behaved autoresponders not to reply to an account notice.
+    const headers = ["Auto-Submitted: auto-generated"];
+    // Notification mail (unlike verification/reset) is something a person can
+    // reasonably want to stop. Advertising that in the headers is what keeps
+    // Gmail treating it as wanted mail instead of bulk.
+    if (opts.unsubscribeUrl) {
+      headers.push(`List-Unsubscribe: <${opts.unsubscribeUrl}>`);
+    }
+
     const raw = buildRawMime({
       to,
       subject: email.subject,
@@ -128,8 +141,7 @@ async function send(to: string, email: RenderedEmail): Promise<void> {
       plain: email.plain,
       fromAddr: mailer.fromAddr,
       fromName: mailer.fromName,
-      // Tells well-behaved autoresponders not to reply to an account notice.
-      extraHeaders: ["Auto-Submitted: auto-generated"],
+      extraHeaders: headers,
     });
 
     await google
@@ -153,6 +165,19 @@ export function sendVerificationEmail(to: string, name: string, url: string) {
 
 export function sendResetPasswordEmail(to: string, name: string, url: string) {
   return send(to, resetPasswordEmail({ name, url }));
+}
+
+/**
+ * Campaign notifications (launched, completed, stalled). Separate entry point
+ * from the account emails above because these carry List-Unsubscribe pointing
+ * at the recipient's notification settings — they are wanted mail, but mail a
+ * person is entitled to switch off.
+ */
+export function sendCampaignNotification(to: string, email: RenderedEmail) {
+  const base = (process.env.BETTER_AUTH_URL ?? "").replace(/\/+$/, "");
+  return send(to, email, {
+    unsubscribeUrl: base ? `${base}/settings/notifications` : undefined,
+  });
 }
 
 export function sendInvitationEmail(opts: {

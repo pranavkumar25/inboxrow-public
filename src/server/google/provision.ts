@@ -6,6 +6,7 @@ import { scriptFiles } from "@/server/google/campaignSheet";
 import { createAuthorizerWebApp } from "@/server/google/authorizer";
 import { trackingBaseUrl } from "@/server/config";
 import { randomSecret } from "@/server/crypto";
+import { notifyCampaignLaunched, notifyCampaignProblem } from "@/server/notifications";
 
 export type ProvisionResult = {
   scriptId: string;
@@ -68,6 +69,13 @@ export async function provisionCampaign(
       where: { id: campaignId, status: "PROVISIONING", scriptId: null },
       data: { status: "DRAFT" },
     });
+    // Tell the owner + admins it fell back to draft — otherwise a failed
+    // provision is silent until someone reopens the campaign.
+    void notifyCampaignProblem(
+      campaignId,
+      "PROVISION_FAILED",
+      err instanceof Error ? err.message : undefined,
+    );
     throw err;
   }
 }
@@ -112,6 +120,8 @@ async function runProvision(
     where: { id: campaign.id },
     data: { scriptId, scriptWebAppUrl, ingestSecret, status: "ACTIVE" },
   });
+
+  void notifyCampaignLaunched(campaign.id);
 
   return { scriptId, scriptWebAppUrl };
 }

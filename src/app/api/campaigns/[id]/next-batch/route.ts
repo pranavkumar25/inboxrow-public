@@ -13,6 +13,7 @@ import {
   CLAIM_TTL_MS,
   DAILY_WINDOW_MS,
 } from "@/server/sendState";
+import { notifyCampaignProblem } from "@/server/notifications";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -132,7 +133,31 @@ export async function GET(req: Request, { params }: Ctx) {
     senderDailyLimit - accountSent - accountInFlight,
     BATCH_SIZE,
   );
-  if (budget <= 0) return NextResponse.json(empty);
+  if (budget <= 0) {
+    // Only the ACCOUNT ceiling is worth an email. Hitting the campaign's own
+    // dailyCap is the pacing the user configured on purpose, and alerting on it
+    // would fire every single day of a deliberately slow campaign.
+    const accountRemaining = senderDailyLimit - accountSent - accountInFlight;
+    if (accountRemaining <= 0) {
+      const waiting = await prisma.contact.count({
+        where: {
+          campaignId: id,
+          status: { notIn: TERMINAL_STATUSES },
+          OR: [{ nextSendAt: null }, { nextSendAt: { lte: now } }],
+        },
+      });
+      // Only a campaign with work actually blocked is stalled; one that has
+      // simply run out of due contacts is just idle.
+      if (waiting > 0) {
+        void notifyCampaignProblem(
+          id,
+          "QUOTA_REACHED",
+          `${waiting} contact${waiting === 1 ? " is" : "s are"} waiting on the sender's daily Gmail limit of ${senderDailyLimit}.`,
+        );
+      }
+    }
+    return NextResponse.json(empty);
+  }
 
   // Find due, unclaimed contacts (claim expires after CLAIM_TTL so a stalled
   // run never strands a contact).

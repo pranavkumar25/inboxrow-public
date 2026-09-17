@@ -224,3 +224,151 @@ If you weren't expecting this invitation, you can safely ignore this email.
 `),
   };
 }
+
+/**
+ * Campaign notification bodies. One template, parameterised by kind, because
+ * they share a shape: what happened, to which campaign, what to do about it.
+ *
+ * `tone` drives a small status chip — a launch and a stalled sender should not
+ * look identical when someone is scanning their inbox on a phone.
+ */
+type NotificationCopy = {
+  subject: (campaign: string) => string;
+  heading: string;
+  body: string;
+  /** What the reader should do. Empty when there is nothing to do. */
+  action: string;
+  cta: string;
+  tone: "good" | "warn";
+};
+
+const NOTIFICATION_COPY: Record<string, NotificationCopy> = {
+  LAUNCHED: {
+    subject: (c) => `${c} is live`,
+    heading: "Campaign launched",
+    body: "The sending engine is provisioned and the first messages are on their way.",
+    action: "",
+    cta: "View campaign",
+    tone: "good",
+  },
+  COMPLETED: {
+    subject: (c) => `${c} has finished`,
+    heading: "Campaign completed",
+    body: "Every contact has finished the sequence — sent, replied, bounced or unsubscribed. No further mail will go out.",
+    action: "",
+    cta: "View results",
+    tone: "good",
+  },
+  PROVISION_FAILED: {
+    subject: (c) => `${c} could not be set up`,
+    heading: "Provisioning failed",
+    body: "Setting up the sending engine failed, so the campaign was returned to draft. Nothing was sent.",
+    action: "Open the campaign and provision it again. If it keeps failing, check that the sender's Google account is still connected.",
+    cta: "Retry provisioning",
+    tone: "warn",
+  },
+  NEEDS_AUTHORIZATION: {
+    subject: (c) => `${c} is waiting for you to authorize sending`,
+    heading: "Sending needs authorization",
+    body: "The campaign is provisioned but the sender hasn't completed the one-time Gmail consent yet, so nothing is sending.",
+    action: "Open the campaign and click Authorize sending. It takes a few seconds and only has to be done once per sender.",
+    cta: "Authorize sending",
+    tone: "warn",
+  },
+  SENDS_FAILING: {
+    subject: (c) => `Sends are failing on ${c}`,
+    heading: "Sends are failing",
+    body: "Gmail rejected one or more messages from this campaign.",
+    action: "Check the campaign's activity for the specific errors. Common causes are an invalid send-as alias or a malformed recipient address.",
+    cta: "View activity",
+    tone: "warn",
+  },
+  BOUNCES_HIGH: {
+    subject: (c) => `${c} has a high bounce rate`,
+    heading: "Bounce rate is high",
+    body: "An unusual share of this campaign's messages are bouncing, which puts your sending domain's reputation at risk.",
+    action: "Pause the campaign and clean the list. Repeated bounces are the fastest way to get a domain filtered into spam.",
+    cta: "Review campaign",
+    tone: "warn",
+  },
+  QUOTA_REACHED: {
+    subject: (c) => `${c} paused — daily sending limit reached`,
+    heading: "Daily sending limit reached",
+    body: "The sender's Google account has hit its daily send ceiling, so this campaign has stopped for now.",
+    action: "Nothing to do — sending resumes automatically as the quota replenishes over the next 24 hours. To move faster, lower the campaign's daily cap or assign a different sender.",
+    cta: "View campaign",
+    tone: "warn",
+  },
+  CONNECTION_BROKEN: {
+    subject: (c) => `${c} stopped — reconnect Google`,
+    heading: "Google connection needs reconnecting",
+    body: "The sender's Google authorization is no longer valid, so this campaign cannot send.",
+    action: "Reconnect the Google account under Settings > Google. The campaign resumes on its own once the connection is restored.",
+    cta: "Reconnect Google",
+    tone: "warn",
+  },
+};
+
+export function campaignNotificationEmail(opts: {
+  kind: string;
+  recipientName: string;
+  campaignName: string;
+  campaignUrl: string;
+  detail?: string;
+}): RenderedEmail {
+  const copy = NOTIFICATION_COPY[opts.kind];
+  if (!copy) {
+    // Unknown kind — degrade to something sendable rather than throwing inside
+    // a fire-and-forget notification path.
+    return {
+      subject: `Update on ${opts.campaignName}`,
+      html: shell({
+        preheader: `Update on ${opts.campaignName}.`,
+        heading: `Update on ${esc(opts.campaignName)}`,
+        bodyHtml: `<p style="margin:0;">${esc(opts.detail || "There is an update on this campaign.")}</p>`,
+        cta: { label: "View campaign", url: opts.campaignUrl },
+      }),
+      plain: text(`${opts.detail || "There is an update on this campaign."}\n\n${opts.campaignUrl}`),
+    };
+  }
+
+  const greeting = opts.recipientName ? `Hi ${esc(opts.recipientName)},` : "Hi,";
+  const chipColor = copy.tone === "good" ? BRAND.ink : "#9a6400";
+  const chipBg = copy.tone === "good" ? BRAND.recess : "#fff6e5";
+
+  const parts = [
+    `<p style="margin:0 0 12px;">${greeting}</p>`,
+    `<p style="margin:0 0 14px;">${copy.body}</p>`,
+    `<table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin:0 0 14px;">
+<tr><td style="background-color:${chipBg};border-radius:6px;padding:10px 14px;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;font-size:14px;line-height:1.5;color:${chipColor};">
+<strong style="font-weight:600;">${esc(opts.campaignName)}</strong>${opts.detail ? `<br>${esc(opts.detail)}` : ""}
+</td></tr></table>`,
+  ];
+  if (copy.action) {
+    parts.push(`<p style="margin:0;">${esc(copy.action)}</p>`);
+  }
+
+  const plainLines = [
+    opts.recipientName ? `Hi ${opts.recipientName},` : "Hi,",
+    "",
+    copy.body,
+    "",
+    `Campaign: ${opts.campaignName}`,
+  ];
+  if (opts.detail) plainLines.push(opts.detail);
+  if (copy.action) plainLines.push("", copy.action);
+  plainLines.push("", opts.campaignUrl);
+
+  return {
+    subject: copy.subject(opts.campaignName),
+    html: shell({
+      preheader: copy.body,
+      heading: copy.heading,
+      bodyHtml: parts.join("\n"),
+      cta: { label: copy.cta, url: opts.campaignUrl },
+      noteHtml:
+        'You are getting this because you own this campaign or administer this organization. Change what you receive under Settings &rsaquo; Notifications.',
+    }),
+    plain: text(plainLines.join("\n")),
+  };
+}

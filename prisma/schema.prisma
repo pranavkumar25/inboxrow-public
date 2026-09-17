@@ -22,6 +22,18 @@ model User {
   createdAt     DateTime @default(now())
   updatedAt     DateTime @updatedAt
 
+  // ── Campaign notification preferences ────────────────────────────────
+  // Default on: a user who never visits Settings still hears about their own
+  // campaigns. Notification mail that can't be switched off gets marked as
+  // spam, which costs the sending domain's reputation — so every one of these
+  // is user-controllable from Settings > Notifications.
+  notifyCampaignLaunched  Boolean @default(true)
+  notifyCampaignCompleted Boolean @default(true)
+  /**
+   * Provisioning failures, sends failing, bounce spikes, quota + auth stalls.
+   */
+  notifyCampaignProblems  Boolean @default(true)
+
   sessions           Session[]
   accounts           Account[]
   memberships        Member[]
@@ -205,51 +217,75 @@ enum StepCondition {
 }
 
 model Campaign {
-  id              String         @id @default(cuid())
-  organizationId  String
-  organization    Organization   @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  id                 String                 @id @default(cuid())
+  organizationId     String
+  organization       Organization           @relation(fields: [organizationId], references: [id], onDelete: Cascade)
   // The member who owns/sends this campaign: their linked Google account
   // provisions the bound Sheet+script and the mail sends on THEIR Gmail quota.
   // Also serves as "created by" for attribution. Nullable + SetNull so deleting
   // a member leaves the org's campaigns intact (they need a sender reassigned
   // before they can provision/send again).
-  createdById     String?
-  createdBy       User?          @relation(fields: [createdById], references: [id], onDelete: SetNull)
-  name            String
-  status          CampaignStatus @default(DRAFT)
-  subject         String
-  bodyHtml        String         @db.Text
-  fromAlias       String? // verified send-as, e.g. you@yourcompany.com
-  fromName        String?
-  timezone        String         @default("UTC")
-  sendWindowStart Int            @default(9) // hour 0-23, local to timezone
-  sendWindowEnd   Int            @default(17)
-  dailyCap        Int            @default(500)
-  unsubscribeHtml String?        @db.Text
-  spreadsheetId   String?
-  scriptId        String?
+  createdById        String?
+  createdBy          User?                  @relation(fields: [createdById], references: [id], onDelete: SetNull)
+  name               String
+  status             CampaignStatus         @default(DRAFT)
+  subject            String
+  bodyHtml           String                 @db.Text
+  fromAlias          String? // verified send-as, e.g. you@yourcompany.com
+  fromName           String?
+  timezone           String                 @default("UTC")
+  sendWindowStart    Int                    @default(9) // hour 0-23, local to timezone
+  sendWindowEnd      Int                    @default(17)
+  dailyCap           Int                    @default(500)
+  unsubscribeHtml    String?                @db.Text
+  spreadsheetId      String?
+  scriptId           String?
   // Per-campaign secret the bound Apps Script sends as X-Ingest-Secret. Minted
   // at provision time and written only into THIS campaign's Sheet, so a secret
   // leaked from one campaign can never authenticate calls for another. Replaces
   // the old single global INGEST_SECRET for the campaign-scoped webhooks.
-  ingestSecret    String?
+  ingestSecret       String?
   // Web-app deployment URL of the bound script. Opening it (in an in-app popup)
   // runs the sender's one-time Gmail consent + trigger install — no Sheet menu.
-  scriptWebAppUrl String?
+  scriptWebAppUrl    String?
   // Set when the script's doGet reports back that the sender has authorized;
   // drives the "authorize sending" → "sending live" flip on the campaign page.
-  authorizedAt    DateTime?
+  authorizedAt       DateTime?
   // Set once the resource-cleanup cron has deleted this campaign's Google Sheet
   // + Apps Script from the sender's Drive (after completion + a grace period).
   // Idempotency guard so the cron never re-attempts an already-cleaned campaign.
   resourcesDeletedAt DateTime?
-  steps           SequenceStep[]
-  contacts        Contact[]
-  events          Event[]
-  createdAt       DateTime       @default(now())
-  updatedAt       DateTime       @updatedAt
+  steps              SequenceStep[]
+  contacts           Contact[]
+  events             Event[]
+  notifications      CampaignNotification[]
+  createdAt          DateTime               @default(now())
+  updatedAt          DateTime               @updatedAt
 
   @@index([organizationId, status])
+}
+
+/**
+ * One row per (campaign, notification kind) — the dedupe + cooldown ledger for
+ * campaign notification email.
+ * Problem signals arrive PER CONTACT from /api/ingest, so a campaign hitting a
+ * quota wall with 500 contacts would otherwise fire 500 identical emails. Every
+ * send goes through this table first: one-shot kinds (launched, completed) are
+ * gated by the unique constraint, and recurring kinds are re-sent only once
+ * their cooldown has elapsed since `sentAt`.
+ */
+model CampaignNotification {
+  id         String   @id @default(cuid())
+  campaignId String
+  campaign   Campaign @relation(fields: [campaignId], references: [id], onDelete: Cascade)
+  /**
+   * A NotificationKind value — kept as String so adding a kind needs no migration.
+   */
+  kind       String
+  sentAt     DateTime @default(now())
+
+  @@unique([campaignId, kind])
+  @@index([campaignId])
 }
 
 model SequenceStep {

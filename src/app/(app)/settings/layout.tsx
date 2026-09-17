@@ -6,6 +6,7 @@ const TABS: TabItem[] = [
   { label: "Google", href: "/settings/google" },
   { label: "Sending domains", href: "/settings/domains" },
   { label: "API keys", href: "/settings/api" },
+  { label: "Notifications", href: "/settings/notifications" },
   { label: "Team", href: "/settings/team" },
   { label: "Billing", href: "/settings/billing" },
 ];
