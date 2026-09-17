@@ -5,8 +5,9 @@ import { AcceptInvite } from "@/components/auth/AcceptInvite";
 import { Brand } from "@/components/layout/Brand";
 
 /**
- * Landing page for an org invitation link (emailed via Loops). Signed-out users
- * are sent to sign in first (with the invite preserved as the return path).
+ * Landing page for an org invitation link (emailed via server/email.ts).
+ * Signed-out users are sent to sign in first (with the invite preserved as the
+ * return path).
  */
 export default async function AcceptInvitationPage({
   params,

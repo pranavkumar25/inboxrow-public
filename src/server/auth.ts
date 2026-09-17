@@ -47,8 +47,8 @@ export const auth = betterAuth({
   baseURL: process.env.BETTER_AUTH_URL,
   emailAndPassword: {
     enabled: true,
-    // Gated by env so we don't lock users out before the Loops verification
-    // template is live. Set REQUIRE_EMAIL_VERIFICATION=true to enforce it.
+    // Gated by env so we don't lock users out before the Gmail mailer is
+    // configured. Set REQUIRE_EMAIL_VERIFICATION=true to enforce it.
     requireEmailVerification: process.env.REQUIRE_EMAIL_VERIFICATION === "true",
     sendResetPassword: async ({ user, url }) => {
       await sendResetPasswordEmail(user.email, user.name ?? "", url);

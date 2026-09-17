@@ -27,6 +27,11 @@ export type RawMimeInput = {
    * Gmail still groups it on the sender's side via the send-time threadId.
    */
   inReplyTo?: string | null;
+  /**
+   * Extra raw header lines ("Name: value"), appended before Content-Type.
+   * Used by transactional mail for `Auto-Submitted`; campaign sends omit it.
+   */
+  extraHeaders?: string[];
 };
 
 const isAscii = (text: string): boolean => /^[\x20-\x7E]*$/.test(text);
@@ -69,6 +74,7 @@ export function buildRawMime(input: RawMimeInput): string {
     headers.push(`In-Reply-To: ${input.inReplyTo}`);
     headers.push(`References: ${input.inReplyTo}`);
   }
+  for (const line of input.extraHeaders ?? []) headers.push(line);
   headers.push(`Content-Type: multipart/alternative; boundary="${boundary}"`);
 
   const body = [

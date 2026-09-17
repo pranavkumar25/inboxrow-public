@@ -634,7 +634,7 @@ export function NewCampaignWizard({
                   <Input
                     value={fromName}
                     onChange={(e) => setFromName(e.target.value)}
-                    placeholder="Pranav from Pickcel"
+                    placeholder="Alex from Acme"
                   />
                 </Field>
                 <Field label="Send-as alias" hint="Optional — a verified Gmail send-as address.">
