@@ -33,6 +33,13 @@ export function AuthForm({
   const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  /**
+   * Set when signup succeeds but BetterAuth withholds a session because
+   * REQUIRE_EMAIL_VERIFICATION is on. Without this the form pushed to
+   * /dashboard, which found no session and bounced the new user straight back
+   * to the login page with no explanation.
+   */
+  const [verifySent, setVerifySent] = useState<string | null>(null);
 
   async function onSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -40,12 +47,20 @@ export function AuthForm({
     setBusy(true);
     try {
       if (mode === "signup") {
-        const { error } = await authClient.signUp.email({
+        const { data, error } = await authClient.signUp.email({
           name: name.trim() || email.split("@")[0],
           email: email.trim(),
           password,
         });
         if (error) throw new Error(error.message || "Could not create account");
+        // A null token means the account exists but sign-in is gated on email
+        // verification. There is no session to route with, so confirm instead
+        // of navigating.
+        if (!data?.token) {
+          setVerifySent(email.trim());
+          setBusy(false);
+          return;
+        }
       } else {
         const { error } = await authClient.signIn.email({
           email: email.trim(),
@@ -74,6 +89,30 @@ export function AuthForm({
       setError("Google sign-in failed");
       setBusy(false);
     }
+  }
+
+  if (verifySent) {
+    return (
+      <div className="mt-8">
+        <div className="rounded-xl border border-line bg-subtle/60 p-5">
+          <p className="text-card font-medium text-ink">Check your email</p>
+          <p className="mt-1.5 text-body leading-relaxed text-muted">
+            We sent a confirmation link to{" "}
+            <span className="font-medium text-ink">{verifySent}</span>. Open it
+            to activate your account, then sign in.
+          </p>
+          <p className="mt-3 text-body leading-relaxed text-faint">
+            Nothing yet? Check your spam folder — the link expires in an hour.
+          </p>
+        </div>
+        <Link
+          href="/login"
+          className={cn(buttonClass("secondary", "lg"), "mt-5 w-full")}
+        >
+          Back to sign in
+        </Link>
+      </div>
+    );
   }
 
   return (
