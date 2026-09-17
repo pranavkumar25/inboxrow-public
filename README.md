@@ -43,7 +43,7 @@ separately by the bound Apps Script under each sender's own account.
 ```bash
 pnpm install
 cp .env.example .env.local     # fill in a NEW Supabase project + secrets
-pnpm db:push                   # create the schema
+pnpm db:migrate:deploy         # apply prisma/migrations to the database
 pnpm dev
 ```
 

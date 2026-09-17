@@ -19,6 +19,14 @@ next-env.d.ts
 apps-script/.clasp.json
 .clasprc.json
 
+# Google service-account keys (transactional mailer). The key can send mail as
+# any delegated mailbox in the domain — base64 it straight into .env.local and
+# Vercel's env vars, never into the repo. See SETUP.md section 3.
+*service-account*.json
+*serviceaccount*.json
+*-mailer-*.json
+/secrets/
+
 # misc
 .DS_Store
 .idea/

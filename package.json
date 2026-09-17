@@ -6,12 +6,15 @@
   "scripts": {
     "dev": "next dev",
     "bundle:script": "node scripts/bundle-apps-script.mjs",
-    "build": "node scripts/bundle-apps-script.mjs && prisma generate && next build",
+    "build": "node scripts/bundle-apps-script.mjs && prisma migrate deploy && prisma generate && next build",
     "start": "next start",
     "lint": "next lint",
+    "db:migrate:status": "dotenv -e .env.local -- prisma migrate status",
+    "db:migrate:deploy": "dotenv -e .env.local -- prisma migrate deploy",
     "db:push": "dotenv -e .env.local -- prisma db push",
     "db:generate": "prisma generate",
     "db:seed": "dotenv -e .env.local -- node prisma/seed.mjs",
+    "email:test": "dotenv -e .env.local -- node scripts/send-test-email.mjs",
     "db:studio": "dotenv -e .env.local -- prisma studio",
     "postinstall": "prisma generate"
   },
