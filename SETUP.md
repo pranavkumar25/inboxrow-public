@@ -204,6 +204,26 @@ out behind an email that never arrives.
 > and no-op, so local signup works and the verification link appears in the
 > server log rather than an inbox.
 
+### Campaign notifications
+
+Beyond account email, the app notifies a campaign's owner and the org's
+owners/admins when a campaign launches, completes, or gets stuck (provisioning
+failed, sends failing, bounces spiking, daily quota reached, Google connection
+broken, or sending never authorized).
+
+Two things make this safe to leave on:
+
+- **Dedupe.** Problem signals arrive *per contact* from `/api/ingest`, so a
+  campaign failing 500 sends would otherwise send 500 emails. Every notification
+  is claimed against the `CampaignNotification` ledger first — one-shot kinds
+  fire once, recurring kinds respect a cooldown (see `server/notifications.ts`).
+- **Preferences.** Each user controls what they receive at
+  **Settings › Notifications**, and the mail carries `List-Unsubscribe`.
+  Account email (verification, reset, invitations) is not opt-out.
+
+The "sending never authorized" check needs the `campaign-health` cron, which
+requires `CRON_SECRET` — without it both crons 401 silently.
+
 ### Editing the emails
 
 Subjects and bodies live in `src/server/emailTemplates.ts` as HTML + plain-text

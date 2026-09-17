@@ -2,6 +2,7 @@ import { google, type Auth } from "googleapis";
 import { prisma } from "@/server/db";
 import { encrypt, decrypt } from "@/server/crypto";
 import { getOrgOAuthClient, connectRedirectUri } from "@/server/google/credentials";
+import { notifyCampaignProblem } from "@/server/notifications";
 
 /** Raised when the member who owns a campaign hasn't linked a Google account. */
 export class GoogleNotConnectedError extends Error {
@@ -108,7 +109,17 @@ export async function getSendingClientForCampaign(
       "This campaign has no assigned sender. Assign a member (with a connected Google account) before provisioning.",
     );
   }
-  return getSendingClient(campaign.organizationId, campaign.createdById);
+  try {
+    return await getSendingClient(campaign.organizationId, campaign.createdById);
+  } catch (err) {
+    // A dead or revoked Google grant stops this campaign until someone
+    // re-links the account, and nothing else surfaces that. Notify, then
+    // rethrow so the caller's own error handling is unchanged.
+    if (err instanceof GoogleNotConnectedError) {
+      void notifyCampaignProblem(campaignId, "CONNECTION_BROKEN", err.message);
+    }
+    throw err;
+  }
 }
 
 export const driveClient = (auth: Auth.OAuth2Client) =>

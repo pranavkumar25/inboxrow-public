@@ -3,6 +3,7 @@ import { prisma } from "@/server/db";
 import { broadcastCampaignChange } from "@/server/realtime";
 import { recordAudienceEngagement } from "@/server/audience";
 import { TERMINAL_STATUSES } from "@/server/sendState";
+import { notifyCampaignCompleted, notifyCampaignProblem } from "@/server/notifications";
 
 /** Reflect an event onto the audience row, never blocking the caller. */
 function syncAudience(
@@ -36,7 +37,12 @@ export async function maybeCompleteCampaign(campaignId: string): Promise<void> {
     where: { id: campaignId, status: "ACTIVE" },
     data: { status: "COMPLETED" },
   });
-  if (done.count) void broadcastCampaignChange(campaignId);
+  // Guarded by updateMany's count, so only the call that actually flipped the
+  // status notifies — concurrent completions can't double-send.
+  if (done.count) {
+    void broadcastCampaignChange(campaignId);
+    void notifyCampaignCompleted(campaignId);
+  }
 }
 
 /** Open/click hits from the tracking pixel + wrapped links. */
@@ -93,6 +99,53 @@ export async function recordAuthorized(campaignId: string) {
   void broadcastCampaignChange(campaignId);
 }
 
+/**
+ * Decide whether a FAILED/BOUNCE is worth emailing about.
+ *
+ * These arrive one per contact, so the raw stream is far too noisy to notify
+ * on directly. Two gates: a floor (a couple of failures in a large campaign is
+ * normal and self-correcting) and a rate (the signal that something is
+ * systematically wrong — a dead alias, a bad list). The notification layer then
+ * applies its own cooldown on top, so a campaign failing all day still produces
+ * at most one email per cooldown window.
+ */
+const PROBLEM_MIN_COUNT = 5;
+const PROBLEM_MIN_RATE = 0.2;
+
+async function maybeNotifyDeliveryProblem(
+  campaignId: string,
+  type: "FAILED" | "BOUNCE",
+  error?: string | null,
+): Promise<void> {
+  try {
+    const [problems, sent] = await Promise.all([
+      prisma.event.count({ where: { campaignId, type } }),
+      prisma.event.count({ where: { campaignId, type: "SENT" } }),
+    ]);
+    if (problems < PROBLEM_MIN_COUNT) return;
+
+    // Rate is against attempts (sent + problems), so an all-failing campaign
+    // that never records a SENT still trips the threshold instead of dividing
+    // by zero and never alerting.
+    const attempts = sent + problems;
+    if (attempts === 0 || problems / attempts < PROBLEM_MIN_RATE) return;
+
+    const pct = Math.round((problems / attempts) * 100);
+    const noun = type === "BOUNCE" ? "bounced" : "failed to send";
+    const detail =
+      `${problems} of ${attempts} messages ${noun} (${pct}%).` +
+      (error ? ` Most recent error: ${error}` : "");
+
+    await notifyCampaignProblem(
+      campaignId,
+      type === "BOUNCE" ? "BOUNCES_HIGH" : "SENDS_FAILING",
+      detail,
+    );
+  } catch {
+    // Never let a notification decision break event recording.
+  }
+}
+
 /** SENT / REPLY / FAILED events posted back by the Apps Script. */
 export async function recordIngestEvent(body: {
   campaignId: string;
@@ -118,6 +171,10 @@ export async function recordIngestEvent(body: {
 
   // Ping any open dashboard to refresh instantly (fire-and-forget).
   void broadcastCampaignChange(body.campaignId);
+
+  if (body.type === "FAILED" || body.type === "BOUNCE") {
+    void maybeNotifyDeliveryProblem(body.campaignId, body.type, body.error);
+  }
 
   if (!body.contactId) return;
   const contact = await prisma.contact.findFirst({
