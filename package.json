@@ -15,6 +15,7 @@
     "db:generate": "prisma generate",
     "db:seed": "dotenv -e .env.local -- node prisma/seed.mjs",
     "email:test": "dotenv -e .env.local -- node scripts/send-test-email.mjs",
+    "audit:artifacts": "dotenv -e .env.local -- node scripts/audit-campaign-artifacts.mjs",
     "db:studio": "dotenv -e .env.local -- prisma studio",
     "postinstall": "prisma generate"
   },
