@@ -10,6 +10,7 @@ import {
   ExclamationCircleIcon,
 } from "@heroicons/react/24/outline";
 import { authClient } from "@/lib/auth-client";
+import { restartPendingSignupAction } from "@/app/signup/actions";
 import { buttonClass, inputClass, Label, cn } from "@/components/ui";
 
 type Mode = "signin" | "signup";
@@ -47,15 +48,36 @@ export function AuthForm({
     setBusy(true);
     try {
       if (mode === "signup") {
+        const resolvedName = name.trim() || email.split("@")[0];
+
+        // An unverified address is an unfinished signup, not a taken one. Clear
+        // that case first, otherwise BetterAuth returns a success-shaped
+        // response without sending anything and the person is stuck with no
+        // activation email and no error.
+        const pending = await restartPendingSignupAction({
+          name: resolvedName,
+          email: email.trim(),
+          password,
+        });
+        if (pending.status === "active") {
+          throw new Error(
+            "An account with this email already exists. Sign in instead, or reset your password.",
+          );
+        }
+        if (pending.status === "restarted") {
+          setVerifySent(email.trim());
+          setBusy(false);
+          return;
+        }
+
         const { data, error } = await authClient.signUp.email({
-          name: name.trim() || email.split("@")[0],
+          name: resolvedName,
           email: email.trim(),
           password,
         });
         if (error) throw new Error(error.message || "Could not create account");
-        // A null token means the account exists but sign-in is gated on email
-        // verification. There is no session to route with, so confirm instead
-        // of navigating.
+        // A null token means sign-in is gated on email verification. There is
+        // no session to route with, so confirm instead of navigating.
         if (!data?.token) {
           setVerifySent(email.trim());
           setBusy(false);
