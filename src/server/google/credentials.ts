@@ -4,15 +4,14 @@ import { trackingBaseUrl } from "@/server/config";
 
 /**
  * Scopes the SENDING connection requests (sensitive tier). These let inboxrow
- * provision, per campaign, a Sheet + bound Apps Script in the connecting
- * member's own Drive. Gmail send/read are NOT here — the bound Apps Script
- * authorizes those separately under the sender's account, which is what keeps
- * every send on that member's own Gmail quota.
+ * provision, per campaign, a standalone Apps Script in the connecting member's
+ * own Drive. Gmail send/read are NOT here — the script authorizes those
+ * separately under the sender's account, which is what keeps every send on
+ * that member's own Gmail quota.
  *
  *   openid/email/profile  identify the connected Google account
- *   drive.file            create the campaign spreadsheet (per-file, least priv.)
- *   spreadsheets          write contacts + config, read status back
- *   script.projects       create/update the bound Apps Script
+ *   drive.file            delete the campaign script once it's done (per-file)
+ *   script.projects       create/update the campaign's Apps Script
  *   script.deployments    deploy it as a web app for the in-app authorize popup
  */
 export const SENDING_SCOPES = [
@@ -20,7 +19,6 @@ export const SENDING_SCOPES = [
   "email",
   "profile",
   "https://www.googleapis.com/auth/drive.file",
-  "https://www.googleapis.com/auth/spreadsheets",
   "https://www.googleapis.com/auth/script.projects",
   "https://www.googleapis.com/auth/script.deployments",
 ];

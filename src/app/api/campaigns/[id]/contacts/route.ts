@@ -29,12 +29,12 @@ export async function POST(req: Request, { params }: Ctx) {
   const { id } = await params;
   const campaign = await prisma.campaign.findFirst({
     where: { id, organizationId: ctx.org.id },
-    select: { id: true, name: true, status: true, spreadsheetId: true },
+    select: { id: true, name: true, status: true },
   });
   if (!campaign) {
     return NextResponse.json({ error: "not found" }, { status: 404 });
   }
-  if (campaign.status !== "DRAFT" || campaign.spreadsheetId) {
+  if (campaign.status !== "DRAFT") {
     return NextResponse.json(
       { error: "Campaign is already provisioned — contacts are fixed." },
       { status: 409 },

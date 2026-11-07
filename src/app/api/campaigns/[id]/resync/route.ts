@@ -7,9 +7,9 @@ import { resyncCampaignConfig } from "@/server/google/campaignSheet";
 type Ctx = { params: Promise<{ id: string }> };
 
 /**
- * Repairs an already-provisioned campaign's Sheet Config — pushes the current
- * trackingBaseUrl / ingestUrl / ingestSecret + send settings. Used to fix
- * campaigns that were provisioned while the env pointed at localhost.
+ * Re-pushes an already-provisioned campaign's script with a fresh config header
+ * (current API URLs + ingest secret). Used to fix campaigns provisioned while
+ * the env pointed at localhost, or to ship an engine fix.
  */
 export async function POST(_req: Request, { params }: Ctx) {
   const ctx = await getOrgContextForApi();
@@ -19,12 +19,12 @@ export async function POST(_req: Request, { params }: Ctx) {
   const { id } = await params;
   const campaign = await prisma.campaign.findFirst({
     where: { id, organizationId: ctx.org.id },
-    select: { id: true, spreadsheetId: true },
+    select: { id: true, scriptId: true },
   });
   if (!campaign) {
     return NextResponse.json({ error: "not found" }, { status: 404 });
   }
-  if (!campaign.spreadsheetId) {
+  if (!campaign.scriptId) {
     return NextResponse.json(
       { error: "Campaign is not provisioned yet" },
       { status: 409 },

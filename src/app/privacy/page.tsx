@@ -89,11 +89,10 @@ export default function PrivacyPage() {
         When you connect a Google account, inboxrow asks only for the permission
         it needs to set up sending from your own mailbox. Specifically, we
         request access to create and manage the files inboxrow itself creates in
-        your Google Drive (<code>drive.file</code>), to read and write those
-        spreadsheets (<code>spreadsheets</code>), and to create and deploy the
-        Apps Script that sends your campaigns (<code>script.projects</code>,{" "}
+        your Google Drive (<code>drive.file</code>), and to create and deploy
+        the Apps Script that sends your campaigns (<code>script.projects</code>,{" "}
         <code>script.deployments</code>). We use these solely to provision, per
-        campaign, the spreadsheet and sender script that run in your own account
+        campaign, the sender script that runs in your own account
         so mail sends from your own Gmail on your own quota.
       </P>
       <P>

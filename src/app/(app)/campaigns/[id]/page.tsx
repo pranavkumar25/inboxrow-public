@@ -137,15 +137,11 @@ export default async function CampaignDetail({
   }
   const chartData = Array.from(byDay.values());
 
-  // "Provisioned" = the sending script exists. New campaigns are a standalone
-  // Apps Script (no Sheet); only legacy campaigns still carry a spreadsheetId.
+  // "Provisioned" = the sending script exists.
   const provisioned = Boolean(campaign.scriptId);
   const authorized = Boolean(campaign.authorizedAt);
   const live = authorized && campaign.status === "ACTIVE";
   const setupPending = !provisioned || !authorized;
-  const sheetUrl = campaign.spreadsheetId
-    ? `https://docs.google.com/spreadsheets/d/${campaign.spreadsheetId}`
-    : null;
   const health = configHealth();
 
   // The owner's Google sending connection — provisioning + sending run under it.
@@ -195,18 +191,6 @@ export default async function CampaignDetail({
         title={campaign.name}
         actions={
           <>
-            {sheetUrl && (
-              <ButtonLink
-                href={sheetUrl}
-                target="_blank"
-                rel="noreferrer"
-                variant="secondary"
-                size="sm"
-              >
-                <ArrowTopRightOnSquareIcon className="h-4 w-4" strokeWidth={1.5} />
-                Open Sheet
-              </ButtonLink>
-            )}
             <CampaignActions campaignId={campaign.id} status={campaign.status} />
           </>
         }
