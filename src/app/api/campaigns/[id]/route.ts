@@ -2,8 +2,6 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { getOrgContextForApi } from "@/server/auth-helpers";
 import { prisma } from "@/server/db";
-import { getSendingClientForCampaign } from "@/server/google/client";
-import { updateConfigValue } from "@/server/google/sheetSync";
 import { deleteCampaignResources } from "@/server/google/cleanup";
 
 type Ctx = { params: Promise<{ id: string }> };
@@ -37,7 +35,7 @@ export async function PATCH(req: Request, { params }: Ctx) {
   const { id } = await params;
   const existing = await prisma.campaign.findFirst({
     where: { id, organizationId: ctx.org.id },
-    select: { id: true, spreadsheetId: true },
+    select: { id: true },
   });
   if (!existing) {
     return NextResponse.json({ error: "not found" }, { status: 404 });
@@ -50,21 +48,6 @@ export async function PATCH(req: Request, { params }: Ctx) {
     where: { id },
     data: parsed.data,
   });
-
-  // Mirror status to the Sheet's Config so the Apps Script pauses / resumes.
-  if (parsed.data.status && existing.spreadsheetId) {
-    try {
-      const client = await getSendingClientForCampaign(id);
-      await updateConfigValue(
-        client,
-        existing.spreadsheetId,
-        "status",
-        parsed.data.status,
-      );
-    } catch {
-      // best-effort; the DB remains the dashboard's source of truth
-    }
-  }
 
   return NextResponse.json(campaign);
 }

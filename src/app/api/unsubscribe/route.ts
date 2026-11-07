@@ -1,6 +1,4 @@
 import { prisma } from "@/server/db";
-import { getSendingClientForCampaign } from "@/server/google/client";
-import { updateContactStatus } from "@/server/google/sheetSync";
 import { broadcastCampaignChange } from "@/server/realtime";
 import { recordAudienceEngagement } from "@/server/audience";
 import { verifySignature } from "@/server/crypto";
@@ -55,7 +53,7 @@ function verify(campaignId: string | null, contactId: string | null, sig: string
 async function applyUnsubscribe(campaignId: string, contactId: string) {
   const contact = await prisma.contact.findFirst({
     where: { id: contactId, campaignId },
-    include: { campaign: { select: { spreadsheetId: true, organizationId: true } } },
+    include: { campaign: { select: { organizationId: true } } },
   });
   if (!contact || contact.status === "UNSUBSCRIBED") return;
 
@@ -75,20 +73,6 @@ async function applyUnsubscribe(campaignId: string, contactId: string) {
   }).catch(() => {});
   // Ping any open dashboard to refresh instantly (fire-and-forget).
   void broadcastCampaignChange(campaignId);
-  // Propagate to the Sheet so the Apps Script stops following up.
-  if (contact.campaign.spreadsheetId) {
-    try {
-      const client = await getSendingClientForCampaign(campaignId);
-      await updateContactStatus(
-        client,
-        contact.campaign.spreadsheetId,
-        contactId,
-        "UNSUBSCRIBED",
-      );
-    } catch {
-      // best-effort; DB-driven suppression still applies on the next sync
-    }
-  }
 }
 
 export async function GET(req: Request) {

@@ -32,7 +32,6 @@ can mail.
    the `inboxrow.com` organization.
 2. **APIs & Services → Library** → enable:
    - Google Drive API
-   - Google Sheets API
    - Apps Script API
    - (Gmail API — used by the bound script at runtime)
 
@@ -45,7 +44,6 @@ can mail.
    - Scopes — add:
      - `openid`, `.../auth/userinfo.email`, `.../auth/userinfo.profile`
      - `.../auth/drive.file`
-     - `.../auth/spreadsheets`
      - `.../auth/script.projects`
 4. **APIs & Services → Credentials → Create credentials → OAuth client ID**
    - Type: **Web application**

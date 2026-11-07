@@ -125,8 +125,5 @@ export async function getSendingClientForCampaign(
 export const driveClient = (auth: Auth.OAuth2Client) =>
   google.drive({ version: "v3", auth });
 
-export const sheetsClient = (auth: Auth.OAuth2Client) =>
-  google.sheets({ version: "v4", auth });
-
 export const scriptClient = (auth: Auth.OAuth2Client) =>
   google.script({ version: "v1", auth });

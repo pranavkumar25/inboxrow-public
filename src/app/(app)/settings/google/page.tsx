@@ -170,8 +170,7 @@ export default async function GoogleSettingsPage({
               , create a project.
             </li>
             <li>
-              Enable the <b>Google Sheets API</b>, <b>Google Drive API</b>, and{" "}
-              <b>Apps Script API</b>.
+              Enable the <b>Google Drive API</b> and <b>Apps Script API</b>.
             </li>
             <li>
               Configure the OAuth consent screen as <b>Internal</b>.
