@@ -2,9 +2,8 @@ import { type Auth } from "googleapis";
 import { Prisma } from "@prisma/client";
 import { scriptClient } from "@/server/google/client";
 import { prisma } from "@/server/db";
-import { scriptFiles } from "@/server/google/campaignSheet";
+import { pushScript, isScriptGone } from "@/server/google/campaignSheet";
 import { createAuthorizerWebApp } from "@/server/google/authorizer";
-import { trackingBaseUrl } from "@/server/config";
 import { randomSecret } from "@/server/crypto";
 import { notifyCampaignLaunched, notifyCampaignProblem } from "@/server/notifications";
 
@@ -26,16 +25,17 @@ export class ProvisionConflictError extends Error {
 }
 
 /**
- * Provision a campaign into the sender's Drive:
- *   1. create a STANDALONE Apps Script (no Sheet — nothing browsable in Drive)
- *   2. push the sending engine with this campaign's config baked into the code
- *   3. deploy it as a web app for the in-app authorize popup
- *   4. persist ids + flip the campaign to ACTIVE
+ * Provision a campaign onto its sender's Apps Script:
+ *   - if the sender already has a script (from an earlier campaign), add this
+ *     campaign to it — no new consent, and none at all once it's authorized;
+ *   - otherwise create a STANDALONE script (no Sheet), push the engine, and
+ *     deploy it as a web app for the in-app authorize popup.
+ * Then persist ids + flip the campaign to ACTIVE.
  *
  * There is no Sheet: the config (API URLs + ingest secret) lives in an injected
  * `CFG` header, and all sending logic is server-side — so the script that lands
  * in the user's account holds no reusable know-how. The sender authorizes it
- * once (in-app popup) before sending begins.
+ * once per Google account (in-app popup), not once per campaign.
  */
 export async function provisionCampaign(
   auth: Auth.OAuth2Client,
@@ -80,6 +80,28 @@ export async function provisionCampaign(
   }
 }
 
+/**
+ * The sender's existing script to reuse: one already attached to another of
+ * their campaigns in this org (including completed ones, which cleanup detaches
+ * but never deletes). Authorized scripts first, so a new campaign skips the
+ * consent popup entirely. Legacy Sheet-bound scripts are excluded — deleting
+ * their Sheet deletes the script.
+ */
+async function findSenderScript(campaign: CampaignWithRelations) {
+  if (!campaign.createdById) return null;
+  return prisma.campaign.findFirst({
+    where: {
+      organizationId: campaign.organizationId,
+      createdById: campaign.createdById,
+      id: { not: campaign.id },
+      scriptId: { not: null },
+      spreadsheetId: null,
+    },
+    orderBy: [{ authorizedAt: { sort: "desc", nulls: "last" } }, { createdAt: "desc" }],
+    select: { scriptId: true, scriptWebAppUrl: true, authorizedAt: true },
+  });
+}
+
 async function runProvision(
   auth: Auth.OAuth2Client,
   campaign: CampaignWithRelations,
@@ -87,27 +109,44 @@ async function runProvision(
   const script = scriptClient(auth);
 
   // Per-campaign ingest secret: minted here (reused if a prior partial provision
-  // already set one) and baked only into THIS campaign's script, so the webhook
-  // auth is scoped to this campaign and can't be replayed against another org's.
+  // already set one) and baked only into the CFG entry for THIS campaign, so the
+  // webhook auth stays scoped to this campaign.
   const ingestSecret = campaign.ingestSecret ?? randomSecret();
-  const base = trackingBaseUrl();
+  const self = { id: campaign.id, ingestSecret };
 
-  // 1) Standalone Apps Script (no parentId ⇒ no container Sheet).
+  // 1) Reuse the sender's script: add this campaign to its CFG. If it was
+  // already authorized, triggers are running under the sender's grant, so the
+  // campaign goes live with no popup at all.
+  const existing = await findSenderScript(campaign);
+  if (existing?.scriptId) {
+    try {
+      await pushScript(script, existing.scriptId, { add: self });
+      return await activate(campaign.id, {
+        scriptId: existing.scriptId,
+        scriptWebAppUrl: existing.scriptWebAppUrl,
+        ingestSecret,
+        authorizedAt: existing.authorizedAt ? new Date() : null,
+      });
+    } catch (err) {
+      // Deleted from Drive, or it lives in a Google account the sender has since
+      // swapped out — fall through and create a fresh one.
+      if (!isScriptGone(err)) throw err;
+    }
+  }
+
+  // 2) First campaign for this sender: create their standalone script (no
+  // parentId ⇒ no container Sheet). The title is what Google's consent screen
+  // shows, so it names the product, not the campaign.
   const project = await script.projects.create({
-    requestBody: { title: `Campaign Script — ${campaign.name}` },
+    requestBody: { title: SCRIPT_TITLE },
   });
   const scriptId = project.data.scriptId;
   if (!scriptId) throw new Error("Failed to create Apps Script project");
 
-  // 2) Push the engine with the config header baked in.
-  await script.projects.updateContent({
-    scriptId,
-    requestBody: { files: scriptFiles({ ...campaign, ingestSecret }, base) },
-  });
+  await pushScript(script, scriptId, { add: self });
 
-  // 3) Publish as a web app so the sender authorizes sending from an in-app
-  // popup. Non-fatal: if the deployment fails the campaign is still provisioned
-  // and the UI ensures the URL lazily on first use.
+  // 3) Publish as a web app so the sender authorizes from an in-app popup.
+  // Non-fatal: the UI ensures the URL lazily on first use.
   let scriptWebAppUrl: string | null = null;
   try {
     scriptWebAppUrl = await createAuthorizerWebApp(script, scriptId);
@@ -115,13 +154,26 @@ async function runProvision(
     // swallow — see note above; provisioning must not fail on the popup URL.
   }
 
-  // 4) Persist + activate. spreadsheetId stays null — there is no Sheet.
+  return activate(campaign.id, { scriptId, scriptWebAppUrl, ingestSecret, authorizedAt: null });
+}
+
+/** Title of the per-sender script — shown on Google's consent screen. */
+const SCRIPT_TITLE = "inboxrow sending";
+
+/** Persist + activate. spreadsheetId stays null — there is no Sheet. */
+async function activate(
+  campaignId: string,
+  data: {
+    scriptId: string;
+    scriptWebAppUrl: string | null;
+    ingestSecret: string;
+    authorizedAt: Date | null;
+  },
+): Promise<ProvisionResult> {
   await prisma.campaign.update({
-    where: { id: campaign.id },
-    data: { scriptId, scriptWebAppUrl, ingestSecret, status: "ACTIVE" },
+    where: { id: campaignId },
+    data: { ...data, status: "ACTIVE" },
   });
-
-  void notifyCampaignLaunched(campaign.id);
-
-  return { scriptId, scriptWebAppUrl };
+  void notifyCampaignLaunched(campaignId);
+  return { scriptId: data.scriptId, scriptWebAppUrl: data.scriptWebAppUrl };
 }

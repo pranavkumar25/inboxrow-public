@@ -276,15 +276,15 @@ export default async function CampaignDetail({
             <SetupStep
               n={1}
               state={provisioned ? "done" : "current"}
-              title="Provision the engine"
-              description="Creates a Sheet + Apps Script in your Drive, loaded with these contacts and the sequence."
+              title="Set up sending"
+              description="Connects this campaign to your sending script in Google Apps Script. Your first campaign creates it; later ones reuse it."
               action={!provisioned && <ProvisionButton campaignId={campaign.id} />}
             />
             <SetupStep
               n={2}
               state={authorized ? "done" : provisioned ? "current" : "todo"}
               title="Authorize Gmail"
-              description="One popup, one time — you stay right here. Sending runs on your own account and quota."
+              description="Once per Google account — later campaigns skip this step. Sending runs on your own account and quota."
               action={
                 provisioned &&
                 !authorized && <AuthorizeButton campaignId={campaign.id} />

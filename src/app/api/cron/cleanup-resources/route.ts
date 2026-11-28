@@ -7,17 +7,17 @@ export const dynamic = "force-dynamic";
 export const maxDuration = 60;
 
 /**
- * Days a completed campaign's Google Sheet + Apps Script are kept before the
- * cron deletes them. The grace window lets the script's `checkReplies` trigger
- * still catch late replies/bounces before the engine is removed.
+ * Days a completed campaign stays attached to its sender's script before the
+ * cron retires it. The grace window lets `checkReplies` still catch late
+ * replies/bounces first.
  */
 const GRACE_DAYS = Number(process.env.RESOURCE_CLEANUP_GRACE_DAYS ?? "7");
 
 /**
- * Scheduled cleanup (Vercel Cron, daily): delete the Google artifacts of
- * campaigns that finished at least GRACE_DAYS ago, so the sending engine doesn't
- * linger in the sender's Drive where they could open it. A campaign flips to
- * COMPLETED automatically once every contact is terminal (see
+ * Scheduled cleanup (Vercel Cron, daily): retire campaigns that finished at
+ * least GRACE_DAYS ago — detach them from the sender's shared script (which is
+ * kept for their next campaign), or delete a legacy campaign's Sheet. A campaign
+ * flips to COMPLETED automatically once every contact is terminal (see
  * maybeCompleteCampaign), and `updatedAt` marks that moment.
  *
  * Vercel Cron sends `Authorization: Bearer <CRON_SECRET>` when the CRON_SECRET

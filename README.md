@@ -12,8 +12,9 @@ Gmail** via a bound Apps Script, with a Next.js control plane. Deployed at
 - **Auth.** [BetterAuth](https://better-auth.com) — email/password plus an
   optional "Continue with Google" (login only, non-sensitive scopes). The
   organization plugin owns org / member / invitation.
-- **Sending stays on each user's Gmail.** When a member provisions a campaign,
-  inboxrow creates a Google Sheet + a bound **Apps Script** in *their* Drive; the
+- **Sending stays on each user's Gmail.** Each sender gets one standalone
+  **Apps Script** in *their* Drive, created with their first campaign and reused
+  by every later one, so they authorize Gmail once per Google account. The
   script sends from *their* Gmail on *their* daily quota (~1,500/day on
   Workspace). inboxrow's server never sends mail itself.
 - **Two Google connection modes (per org):**
@@ -29,7 +30,10 @@ Gmail** via a bound Apps Script, with a Next.js control plane. Deployed at
     `googleClientSecret` on `Organization` are nullable; null ⇒ centralized.
 
 The web-app OAuth client only *provisions*; Gmail send/read are authorized
-separately by the bound Apps Script under each sender's own account.
+separately by the sender's Apps Script under their own account (`gmail.modify`,
+not full `mail.google.com`). Personal @gmail.com senders see Google's
+"unverified app" screen on that one-time consent; Workspace senders don't,
+because the script's owner and user are in the same domain.
 
 ## Stack
 

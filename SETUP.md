@@ -308,14 +308,21 @@ pnpm dev
 ## 7. How a campaign runs (first-run authorize)
 
 1. In the app: upload CSV → map fields → write subject/body → define follow-ups
-   → **Provision**.
-2. The app creates a Google Sheet in the sender's Drive, attaches the Apps Script
-   (`apps-script/Code.gs`), and writes Contacts + Sequence + Config tabs.
-3. **One-time per sender:** open the Sheet → menu **Campaign → Authorize + install
-   triggers**. This is the Gmail/triggers consent that lets the script send on
-   the sender's own quota and run every 10 minutes.
+   → **Set up sending**.
+2. The sender's first campaign creates one standalone Apps Script
+   (`apps-script/Code.gs`, titled "inboxrow sending") in their Drive and deploys
+   it as a web app. Later campaigns are added to the same script.
+3. **One-time per Google account:** click **Authorize sending** on the campaign
+   page. The popup runs Google's consent (personal Gmail: Advanced → Go to
+   inboxrow sending; then Select all). That installs the triggers. Campaigns
+   added later go live with no popup.
 4. From then on the script sends within the configured window, threads follow-ups,
    detects replies (stopping the sequence), and posts events back to the app.
+   Completed campaigns are detached from the script after the grace period; the
+   script itself stays, so the next campaign needs no new consent.
+5. Engine changes ship via the campaign's **Resync** button. A resync never
+   changes the scopes of an existing script (that would force re-consent), and
+   `pnpm check:script` exercises the engine locally.
 
 ---
 

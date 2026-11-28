@@ -65,8 +65,8 @@ export async function DELETE(_req: Request, { params }: Ctx) {
   if (!existing) {
     return NextResponse.json({ error: "not found" }, { status: 404 });
   }
-  // Remove the sender's Google Sheet + Apps Script before dropping the row, so a
-  // deleted campaign doesn't orphan the sending engine in their Drive.
+  // Detach the campaign from the sender's script (or delete a legacy Sheet)
+  // before dropping the row, so its secret doesn't linger in their Drive.
   // Best-effort: a Drive failure must not block deleting the campaign.
   try {
     await deleteCampaignResources(id);
