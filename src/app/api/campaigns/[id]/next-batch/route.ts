@@ -128,10 +128,16 @@ export async function GET(req: Request, { params }: Ctx) {
         },
       }),
     ]);
+  // `max` is how many sends the script can still fit in its current run (one
+  // script serves all of a sender's campaigns, so a run's time is shared).
+  // Never claim more than that, or the rest sit claimed until CLAIM_TTL.
+  const maxParam = Number(new URL(req.url).searchParams.get("max"));
+  const runLimit = Number.isFinite(maxParam) && maxParam > 0 ? Math.floor(maxParam) : BATCH_SIZE;
   const budget = Math.min(
     campaign.dailyCap - campaignSent - campaignInFlight,
     senderDailyLimit - accountSent - accountInFlight,
     BATCH_SIZE,
+    runLimit,
   );
   if (budget <= 0) {
     // Only the ACCOUNT ceiling is worth an email. Hitting the campaign's own

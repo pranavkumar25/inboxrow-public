@@ -1175,9 +1175,9 @@ export function NewCampaignWizard({
                   Ready to launch
                 </h2>
                 <p className="mt-1 text-sm text-muted">
-                  Creating also provisions the Google Sheet + Apps Script in
-                  your Drive automatically. You then authorize Gmail once, from
-                  the campaign page.
+                  Creating also sets up sending automatically. Your first
+                  campaign asks you to authorize Gmail once, from the campaign
+                  page; later campaigns go live straight away.
                 </p>
               </div>
 

@@ -49,7 +49,7 @@ export function ProvisionButton({ campaignId }: { campaignId: string }) {
     <div>
       <Button onClick={provision} disabled={loading}>
         <WrenchIcon className="h-4 w-4" strokeWidth={1.5} />
-        {loading ? "Provisioning…" : "Provision Sheet + script"}
+        {loading ? "Setting up…" : "Set up sending"}
       </Button>
       {error && <p className="mt-2 text-sm text-signal-600">{error}</p>}
       {needsGoogle && (

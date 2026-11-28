@@ -159,6 +159,21 @@ export function AuthorizeButton({ campaignId }: { campaignId: string }) {
         )}
       </div>
 
+      {phase === "waiting" && (
+        <ol className="list-decimal space-y-1 pl-5 text-sm text-muted">
+          <li>Choose your Google account, then <b>Review permissions</b>.</li>
+          <li>
+            Personal Gmail only: on &ldquo;Google hasn&rsquo;t verified this
+            app&rdquo;, click <b>Advanced</b> → <b>Go to inboxrow sending</b>.
+            It&rsquo;s your own script, running in your own account.
+          </li>
+          <li>
+            Tick <b>Select all</b>, then <b>Continue</b>. You won&rsquo;t be
+            asked again for future campaigns.
+          </li>
+        </ol>
+      )}
+
       {fallbackUrl && (
         <p className="text-sm text-muted">
           Popup blocked?{" "}

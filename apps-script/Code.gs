@@ -1,46 +1,63 @@
 /**
  * inboxrow — standalone sender (pull model), thin executor.
  *
- * This script holds NO sending logic and NO campaign data. Its configuration
- * (the app's API URLs + this campaign's ingest secret) is injected as a `CFG`
- * object in a generated header prepended ABOVE this code at deploy time, and
- * every message is assembled server-side. The script only asks the app "what
- * should I send right now?", hands each ready-made `raw` message to Gmail one at
- * a time, and reports the result. There is no template, schedule, MIME/threading
- * logic, or audience in this file — nothing here is worth reading.
+ * ONE script per sender: every campaign the sender runs is listed in the
+ * injected `CFG`, so the sender authorizes Gmail once and later campaigns start
+ * with no popup at all. The app re-pushes this file (with a fresh `CFG`) whenever
+ * a campaign joins or leaves; triggers and the authorization survive that.
  *
- * Injected `CFG` keys: campaignId, nextBatchUrl, threadsUrl, ingestUrl,
- * ingestSecret.
+ * This script holds NO sending logic and NO campaign data. Every message is
+ * assembled server-side; the script only asks the app "what should I send right
+ * now?", hands each ready-made `raw` message to Gmail one at a time, and reports
+ * the result.
+ *
+ * Injected `CFG`: { baseUrl, campaigns: [{ id, secret }] }.
+ *
+ * Only the Gmail advanced service is used (never GmailApp), so the manifest can
+ * ask for `gmail.modify` instead of the full `mail.google.com` scope — the
+ * consent screen no longer says "permanently delete all your email".
  */
+
+/** Apps Script kills a run at 6 min; stop starting work well before that. */
+var RUN_BUDGET_MS = 4.5 * 60 * 1000;
 
 /** The injected config. `CFG` is defined by the generated header at deploy time. */
 function getConfig_() {
-  return typeof CFG !== 'undefined' && CFG ? CFG : {};
+  var cfg = typeof CFG !== 'undefined' && CFG ? CFG : {};
+  return { baseUrl: cfg.baseUrl || '', campaigns: cfg.campaigns || [] };
 }
 
 /**
  * Web-app entry point. Deployed executeAs USER_ACCESSING / access MYSELF, so
  * only the sender can open it and it runs as them. Google shows its consent
- * screen before doGet runs; by the time we're here the Gmail scopes are granted,
- * so we install the triggers and tell the app.
+ * screen before doGet runs. With granular consent the sender can untick boxes,
+ * so check every scope was granted before calling this "authorized".
  */
 function doGet() {
-  authorizeCore_();
+  var info = ScriptApp.getAuthorizationInfo(ScriptApp.AuthMode.FULL);
+  if (info.getAuthorizationStatus() === ScriptApp.AuthorizationStatus.REQUIRED) {
+    return page_(needsAllHtml_(info.getAuthorizationUrl()));
+  }
   try {
-    postEvent_({ type: 'AUTHORIZED' }); // flip the app UI to "live"
-  } catch (e) {}
-  return HtmlService.createHtmlOutput(AUTHORIZE_DONE_HTML)
-    .setTitle('Sending authorized')
+    Gmail.Users.getProfile('me'); // fails if the Gmail box was left unticked
+    installTriggers();
+  } catch (e) {
+    return page_(needsAllHtml_(null));
+  }
+  var cfg = getConfig_();
+  for (var i = 0; i < cfg.campaigns.length; i++) {
+    postEvent_(cfg.campaigns[i], { type: 'AUTHORIZED' }); // flip the app UI to "live"
+  }
+  return page_(AUTHORIZE_DONE_HTML);
+}
+
+function page_(html) {
+  return HtmlService.createHtmlOutput(html)
+    .setTitle('inboxrow sending')
     .setXFrameOptionsMode(HtmlService.XFrameOptionsMode.ALLOWALL);
 }
 
-/** Forces OAuth consent for Gmail (via getAliases) and schedules the triggers. */
-function authorizeCore_() {
-  GmailApp.getAliases();
-  installTriggers();
-}
-
-var AUTHORIZE_DONE_HTML =
+var PAGE_HEAD =
   '<!doctype html><meta charset="utf-8">' +
   '<meta name="viewport" content="width=device-width, initial-scale=1">' +
   '<style>' +
@@ -49,15 +66,31 @@ var AUTHORIZE_DONE_HTML =
   'font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;' +
   'background:#0b0d12;color:#e6e8ee}' +
   '.card{text-align:center;padding:40px 32px;max-width:340px}' +
-  '.check{width:56px;height:56px;border-radius:9999px;margin:0 auto 20px;' +
-  'background:#1f7a3d;display:flex;align-items:center;justify-content:center;' +
-  'font-size:30px;color:#fff}' +
+  '.icon{width:56px;height:56px;border-radius:9999px;margin:0 auto 20px;' +
+  'display:flex;align-items:center;justify-content:center;font-size:30px;color:#fff}' +
   'h1{font-size:19px;margin:0 0 8px}p{margin:0;color:#9aa0ac;font-size:14px;line-height:1.5}' +
-  '</style>' +
-  '<div class="card"><div class="check">&#10003;</div>' +
+  'a.btn{display:inline-block;margin-top:20px;padding:10px 18px;border-radius:8px;' +
+  'background:#3b6cf6;color:#fff;text-decoration:none;font-size:14px}' +
+  '</style>';
+
+var AUTHORIZE_DONE_HTML =
+  PAGE_HEAD +
+  '<div class="card"><div class="icon" style="background:#1f7a3d">&#10003;</div>' +
   '<h1>Sending authorized</h1>' +
-  '<p>Your campaign is now live. You can close this window and return to the app.</p></div>' +
+  '<p>You won\'t be asked again for future campaigns. You can close this window.</p></div>' +
   '<script>try{if(window.opener)window.opener.postMessage("inboxrow:authorized","*");}catch(e){}</script>';
+
+function needsAllHtml_(retryUrl) {
+  var url = String(retryUrl || ScriptApp.getService().getUrl()).replace(/"/g, '&quot;');
+  return (
+    PAGE_HEAD +
+    '<div class="card"><div class="icon" style="background:#b7791f">!</div>' +
+    '<h1>All permissions are needed</h1>' +
+    '<p>Sending, follow-ups and reply detection each need one of the boxes. ' +
+    'Choose <b>Select all</b> on the next screen.</p>' +
+    '<a class="btn" target="_top" href="' + url + '">Try again</a></div>'
+  );
+}
 
 function installTriggers() {
   ScriptApp.getProjectTriggers().forEach(function (t) {
@@ -67,42 +100,63 @@ function installTriggers() {
   ScriptApp.newTrigger('checkReplies').timeBased().everyMinutes(15).create();
 }
 
+/** The sender's campaigns, starting at a different one each run so none starves. */
+function rotatedCampaigns_() {
+  var list = getConfig_().campaigns;
+  if (!list.length) return list;
+  var start = Math.floor(Date.now() / (5 * 60 * 1000)) % list.length;
+  return list.slice(start).concat(list.slice(0, start));
+}
+
+function campaignUrl_(c, path) {
+  return getConfig_().baseUrl + '/api/campaigns/' + encodeURIComponent(c.id) + '/' + path;
+}
+
 // ── Sending ─────────────────────────────────────────────────────────────────
 function processQueue() {
   var lock = LockService.getScriptLock();
   if (!lock.tryLock(30000)) return; // another run already in progress
 
+  var started = Date.now();
+  var gapMs = 10 * 1000;
   try {
-    var cfg = getConfig_();
-    if (!cfg.nextBatchUrl) return;
+    var campaigns = rotatedCampaigns_();
+    for (var c = 0; c < campaigns.length; c++) {
+      // Only claim what this run can still send, so nothing sits claimed-but-
+      // unsent until the claim expires.
+      var left = RUN_BUDGET_MS - (Date.now() - started);
+      var max = Math.floor(left / (gapMs + 2000));
+      if (max < 1) return;
 
-    // Ask the app what's due right now. It applies status, send window and the
-    // per-campaign + per-account daily caps, renders each mail AND assembles the
-    // full MIME — the script only sends what it's handed.
-    var batch = getJson_(cfg.nextBatchUrl);
-    if (!batch || !batch.sends || !batch.sends.length) return;
+      // The app applies status, send window and the per-campaign + per-account
+      // daily caps, renders each mail AND assembles the full MIME.
+      var batch = getJson_(campaigns[c], campaignUrl_(campaigns[c], 'next-batch?max=' + max));
+      if (!batch || !batch.sends || !batch.sends.length) continue;
+      gapMs = (Number(batch.gapSeconds) || 10) * 1000;
 
-    var gapMs = (Number(batch.gapSeconds) || 10) * 1000;
-    for (var i = 0; i < batch.sends.length; i++) {
-      var s = batch.sends[i];
-      if (i > 0) Utilities.sleep(gapMs); // pace: one at a time, never a burst
+      for (var i = 0; i < batch.sends.length; i++) {
+        var s = batch.sends[i];
+        if (Date.now() - started > RUN_BUDGET_MS) return;
+        if (i > 0) Utilities.sleep(gapMs); // pace: one at a time, never a burst
 
-      try {
-        var result = sendRaw_(s);
-        postEvent_({
-          type: 'SENT', contactId: s.contactId, email: s.email,
-          stepOrder: s.stepOrder, threadId: result.threadId, messageId: result.messageId,
-        });
-      } catch (err) {
-        // Quota / rate / transient error is not this contact's fault — stop the
-        // run and let the app re-offer the send after the claim expires. Never
-        // burn the contact or spam FAILED events.
-        if (isTransientError_(err)) return;
-        postEvent_({
-          type: 'FAILED', contactId: s.contactId, email: s.email,
-          stepOrder: s.stepOrder, error: String(err),
-        });
+        try {
+          var result = sendRaw_(s);
+          postEvent_(campaigns[c], {
+            type: 'SENT', contactId: s.contactId, email: s.email,
+            stepOrder: s.stepOrder, threadId: result.threadId, messageId: result.messageId,
+          });
+        } catch (err) {
+          // Quota / rate / transient error is not this contact's fault — stop the
+          // run and let the app re-offer the send after the claim expires. Never
+          // burn the contact or spam FAILED events.
+          if (isTransientError_(err)) return;
+          postEvent_(campaigns[c], {
+            type: 'FAILED', contactId: s.contactId, email: s.email,
+            stepOrder: s.stepOrder, error: String(err),
+          });
+        }
       }
+      if (c < campaigns.length - 1) Utilities.sleep(gapMs); // keep pacing across campaigns
     }
   } finally {
     lock.releaseLock();
@@ -132,48 +186,59 @@ function sendRaw_(s) {
         format: 'metadata',
         metadataHeaders: ['Message-ID'],
       });
-      var hs = (meta.payload && meta.payload.headers) || [];
-      for (var i = 0; i < hs.length; i++) {
-        if (String(hs[i].name).toLowerCase() === 'message-id') {
-          out.messageId = hs[i].value;
-          break;
-        }
-      }
+      out.messageId = header_(meta, 'message-id');
     } catch (e) {}
   }
   return out;
 }
 
+function header_(message, name) {
+  var hs = (message && message.payload && message.payload.headers) || [];
+  for (var i = 0; i < hs.length; i++) {
+    if (String(hs[i].name).toLowerCase() === name) return String(hs[i].value || '');
+  }
+  return '';
+}
+
 // ── Reply / bounce detection ─────────────────────────────────────────────────
 function checkReplies() {
-  var cfg = getConfig_();
-  if (!cfg.threadsUrl) return;
+  var started = Date.now();
+  var campaigns = rotatedCampaigns_();
+  for (var c = 0; c < campaigns.length; c++) {
+    var data = getJson_(campaigns[c], campaignUrl_(campaigns[c], 'threads-to-check'));
+    if (!data || !data.threads || !data.threads.length) continue;
 
-  var data = getJson_(cfg.threadsUrl);
-  if (!data || !data.threads || !data.threads.length) return;
+    for (var i = 0; i < data.threads.length; i++) {
+      if (Date.now() - started > RUN_BUDGET_MS) return;
+      var t = data.threads[i];
+      if (!t.threadId) continue;
 
-  for (var i = 0; i < data.threads.length; i++) {
-    var t = data.threads[i];
-    if (!t.threadId) continue;
-
-    var thread = GmailApp.getThreadById(String(t.threadId));
-    if (!thread) continue;
-
-    var contactEmail = String(t.email || '').toLowerCase();
-    var msgs = thread.getMessages();
-    var replied = false, bounced = false;
-    for (var m = 0; m < msgs.length; m++) {
-      var from = msgs[m].getFrom().toLowerCase();
-      if (from.indexOf('mailer-daemon') !== -1 || from.indexOf('postmaster') !== -1) {
-        bounced = true;
-      } else if (contactEmail && from.indexOf(contactEmail) !== -1) {
-        replied = true;
-        break;
+      var thread;
+      try {
+        thread = Gmail.Users.Threads.get('me', String(t.threadId), {
+          format: 'metadata',
+          metadataHeaders: ['From'],
+        });
+      } catch (e) {
+        continue; // thread deleted or unreadable
       }
+
+      var contactEmail = String(t.email || '').toLowerCase();
+      var msgs = (thread && thread.messages) || [];
+      var replied = false, bounced = false;
+      for (var m = 0; m < msgs.length; m++) {
+        var from = header_(msgs[m], 'from').toLowerCase();
+        if (from.indexOf('mailer-daemon') !== -1 || from.indexOf('postmaster') !== -1) {
+          bounced = true;
+        } else if (contactEmail && from.indexOf(contactEmail) !== -1) {
+          replied = true;
+          break;
+        }
+      }
+      // REPLY / BOUNCE auto-exit the contact from all remaining follow-ups.
+      if (replied) postEvent_(campaigns[c], { type: 'REPLY', contactId: t.contactId, email: t.email });
+      else if (bounced) postEvent_(campaigns[c], { type: 'BOUNCE', contactId: t.contactId, email: t.email });
     }
-    // REPLY / BOUNCE auto-exit the contact from all remaining follow-ups.
-    if (replied) postEvent_({ type: 'REPLY', contactId: t.contactId, email: t.email });
-    else if (bounced) postEvent_({ type: 'BOUNCE', contactId: t.contactId, email: t.email });
   }
 }
 
@@ -195,12 +260,14 @@ function isTransientError_(err) {
 }
 
 // ── HTTP plumbing ────────────────────────────────────────────────────────────
-function getJson_(url) {
-  var cfg = getConfig_();
+// Every call carries the campaign's OWN secret, so each campaign stays
+// separately authenticated even though they share one script.
+function getJson_(campaign, url) {
+  if (!getConfig_().baseUrl) return null;
   try {
     var res = UrlFetchApp.fetch(url, {
       method: 'get',
-      headers: { 'X-Ingest-Secret': String(cfg.ingestSecret || '') },
+      headers: { 'X-Ingest-Secret': String(campaign.secret || '') },
       muteHttpExceptions: true,
     });
     if (res.getResponseCode() !== 200) return null;
@@ -210,15 +277,15 @@ function getJson_(url) {
   }
 }
 
-function postEvent_(payload) {
-  var cfg = getConfig_();
-  if (!cfg.ingestUrl) return;
+function postEvent_(campaign, payload) {
+  var base = getConfig_().baseUrl;
+  if (!base) return;
   try {
-    UrlFetchApp.fetch(cfg.ingestUrl, {
+    UrlFetchApp.fetch(base + '/api/ingest', {
       method: 'post',
       contentType: 'application/json',
-      headers: { 'X-Ingest-Secret': String(cfg.ingestSecret || '') },
-      payload: JSON.stringify(Object.assign({ campaignId: cfg.campaignId }, payload)),
+      headers: { 'X-Ingest-Secret': String(campaign.secret || '') },
+      payload: JSON.stringify(Object.assign({ campaignId: campaign.id }, payload)),
       muteHttpExceptions: true,
     });
   } catch (e) {}

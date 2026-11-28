@@ -6,6 +6,7 @@
   "scripts": {
     "dev": "next dev",
     "bundle:script": "node scripts/bundle-apps-script.mjs",
+    "check:script": "node scripts/check-apps-script.mjs",
     "build": "node scripts/bundle-apps-script.mjs && prisma migrate deploy && prisma generate && next build",
     "start": "next start",
     "lint": "next lint",

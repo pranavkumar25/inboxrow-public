@@ -1,16 +1,14 @@
 import { type Auth, type script_v1 } from "googleapis";
 import { scriptClient, getSendingClientForCampaign } from "@/server/google/client";
-import { scriptFiles } from "@/server/google/campaignSheet";
-import { trackingBaseUrl } from "@/server/config";
+import { pushScript } from "@/server/google/campaignSheet";
 import { prisma } from "@/server/db";
 
 /**
- * Publish a campaign's bound Apps Script as a web app and return its /exec URL.
+ * Publish a sender's Apps Script as a web app and return its /exec URL.
  *
  * The manifest declares `webapp` (executeAs USER_ACCESSING, access MYSELF), so
  * only the sender can open it and it runs as them. Opening that URL is what
- * triggers the one-time Gmail consent + trigger install — the same thing the
- * "Campaign → Authorize" Sheet menu did, but now reachable from an in-app popup.
+ * triggers the one-time Gmail consent + trigger install, from an in-app popup.
  *
  * A versioned deployment is required (HEAD can't be a stable web-app target), so
  * we snapshot a version of the just-pushed content, then deploy it.
@@ -65,7 +63,7 @@ export async function ensureAuthorizerUrl(
 ): Promise<string> {
   const campaign = await prisma.campaign.findFirst({
     where: { id: campaignId, organizationId: orgId },
-    select: { id: true, scriptWebAppUrl: true, scriptId: true, ingestSecret: true },
+    select: { scriptWebAppUrl: true, scriptId: true },
   });
   if (!campaign) throw new Error("Campaign not found");
   if (campaign.scriptWebAppUrl) return campaign.scriptWebAppUrl;
@@ -76,17 +74,14 @@ export async function ensureAuthorizerUrl(
 
   // Campaigns provisioned before the popup existed have a script without doGet
   // or the `webapp` manifest, so the version we're about to snapshot would have
-  // no web-app entry point. Re-push the current engine (with its config header)
-  // first to self-heal them (triggers + prior authorization persist across
-  // content updates).
-  await script.projects.updateContent({
-    scriptId: campaign.scriptId,
-    requestBody: { files: scriptFiles(campaign, trackingBaseUrl()) },
-  });
+  // no web-app entry point. Re-push the current engine first to self-heal them
+  // (triggers + prior authorization persist across content updates).
+  await pushScript(script, campaign.scriptId);
 
   const url = await createAuthorizerWebApp(script, campaign.scriptId);
-  await prisma.campaign.update({
-    where: { id: campaignId },
+  // Every campaign on this script shares the same authorizer.
+  await prisma.campaign.updateMany({
+    where: { scriptId: campaign.scriptId, scriptWebAppUrl: null },
     data: { scriptWebAppUrl: url },
   });
   return url;

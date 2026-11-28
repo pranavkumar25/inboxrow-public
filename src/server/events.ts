@@ -92,11 +92,28 @@ export async function recordTrackingEvent(opts: {
  * Not an Event row — it's campaign-level, one-time, and outside the EventType enum.
  */
 export async function recordAuthorized(campaignId: string) {
+  // One script serves all of a sender's campaigns, so one consent authorizes
+  // every campaign attached to it — even ones added after the web-app version
+  // the sender opened was snapshotted.
+  const campaign = await prisma.campaign.findUnique({
+    where: { id: campaignId },
+    select: { scriptId: true },
+  });
+  const pending = await prisma.campaign.findMany({
+    where: {
+      authorizedAt: null,
+      ...(campaign?.scriptId
+        ? { scriptId: campaign.scriptId, resourcesDeletedAt: null }
+        : { id: campaignId }),
+    },
+    select: { id: true },
+  });
+  const ids = [...new Set([campaignId, ...pending.map((c) => c.id)])];
   await prisma.campaign.updateMany({
-    where: { id: campaignId, authorizedAt: null },
+    where: { id: { in: ids }, authorizedAt: null },
     data: { authorizedAt: new Date() },
   });
-  void broadcastCampaignChange(campaignId);
+  for (const id of ids) void broadcastCampaignChange(id);
 }
 
 /**
