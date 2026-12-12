@@ -46,6 +46,7 @@ export const DIRECT_SCOPES = ["openid", "email", "profile", ...DIRECT_REQUIRED_S
  *                  never affect sign-in or script provisioning
  */
 export type ClientSource = "byo" | "central" | "central_gmail";
+// (SHARED_SCRIPT connections hold no OAuth tokens; their clientSource is "shared_script".)
 
 export type OAuthClientCreds = {
   clientId: string;
@@ -96,26 +97,6 @@ export function centralGmailClient(): OAuthClientCreds | null {
   return clientId && clientSecret
     ? { clientId, clientSecret, source: "central_gmail" }
     : null;
-}
-
-/**
- * The OAuth client for a DIRECT sending connection: the org's BYO client when
- * it has one (Internal to their Workspace, so exempt from verification), else
- * inboxrow's dedicated Gmail client. Never the main central client, which must
- * not ask for restricted Gmail scopes.
- */
-export function resolveDirectClient(org: {
-  googleClientId: string | null;
-  googleClientSecret: string | null;
-}): OAuthClientCreds {
-  if (org.googleClientId && org.googleClientSecret) {
-    return resolveOAuthClient(org);
-  }
-  const central = centralGmailClient();
-  if (central) return central;
-  throw new NoGoogleClientError(
-    "Direct Gmail sending isn't set up: add your organization's own Google client in Settings, or set GOOGLE_GMAIL_CLIENT_ID/GOOGLE_GMAIL_CLIENT_SECRET.",
-  );
 }
 
 /**

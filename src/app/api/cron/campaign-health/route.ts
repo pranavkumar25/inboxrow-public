@@ -80,5 +80,44 @@ export async function GET(req: Request) {
     );
   }
 
-  return NextResponse.json({ scanned: unauthorized.length, notified, staleDirect });
+  // Shared-script senders check in every 5–15 minutes from their own triggers.
+  // An hour of silence while they have live campaigns usually means they
+  // removed inboxrow's access in their Google account, which the script can't
+  // report itself. Tell the campaign owner and admins to reconnect.
+  const staleShared = await prisma.googleSendingConnection.findMany({
+    where: {
+      transport: "SHARED_SCRIPT",
+      OR: [{ lastSyncAt: null }, { lastSyncAt: { lt: staleCutoff } }],
+    },
+    select: { organizationId: true, userId: true, googleEmail: true },
+    take: 100,
+  });
+  let sharedNotified = 0;
+  for (const conn of staleShared) {
+    const live = await prisma.campaign.findMany({
+      where: {
+        organizationId: conn.organizationId,
+        createdById: conn.userId,
+        transport: "SHARED_SCRIPT",
+        status: "ACTIVE",
+      },
+      select: { id: true },
+    });
+    for (const c of live) {
+      await notifyCampaignProblem(
+        c.id,
+        "CONNECTION_BROKEN",
+        `inboxrow's shared sending script hasn't heard from ${conn.googleEmail} in over an hour, so nothing is sending. Reconnect in Settings → Google.`,
+      );
+      sharedNotified++;
+    }
+  }
+
+  return NextResponse.json({
+    scanned: unauthorized.length,
+    notified,
+    staleDirect,
+    staleShared: staleShared.length,
+    sharedNotified,
+  });
 }

@@ -6,7 +6,8 @@ import {
 } from "@heroicons/react/24/outline";
 import { requireAdmin, getOrgContext } from "@/server/auth-helpers";
 import { prisma } from "@/server/db";
-import { impersonateOrgAction } from "@/server/actions";
+import { impersonateOrgAction, setOrgSendingPolicyAction } from "@/server/actions";
+import { ALL_METHODS, METHOD_LABEL } from "@/server/sendingMethods";
 import {
   PageHeader,
   Card,
@@ -31,6 +32,9 @@ export default async function AdminPage() {
       slug: true,
       createdAt: true,
       googleClientId: true,
+      gmailDirectTrustedAt: true,
+      allowedSendingMethods: true,
+      defaultSendingMethod: true,
       _count: { select: { members: true, campaigns: true, subscribers: true } },
     },
   });
@@ -79,10 +83,62 @@ export default async function AdminPage() {
                       {o.googleClientId ? "BYO Google" : "Centralized"}
                     </Badge>
                     {isCurrent && <Badge tone="neutral">Viewing</Badge>}
+                    <Badge tone={o.allowedSendingMethods.length ? "accent" : "neutral"}>
+                      {o.allowedSendingMethods.length ? "Managed sending" : "Automatic sending"}
+                    </Badge>
                   </div>
                   <div className="truncate font-mono text-xs text-faint">
                     {o.slug ?? o.id}
                   </div>
+                  <details className="mt-2">
+                    <summary className="cursor-pointer text-xs text-muted hover:text-ink">
+                      Sending methods
+                    </summary>
+                    <form action={setOrgSendingPolicyAction} className="mt-2 space-y-2 rounded-lg border border-line p-3">
+                      <input type="hidden" name="organizationId" value={o.id} />
+                      <p className="text-xs leading-relaxed text-faint">
+                        Tick the methods this customer's members may use. None
+                        ticked = automatic (self-serve: best available method,
+                        never the shared script). Doesn't affect existing
+                        connections or running campaigns.
+                      </p>
+                      {ALL_METHODS.map((m) => (
+                        <label key={m} className="flex items-center gap-2 text-sm text-ink">
+                          <input
+                            type="checkbox"
+                            name="methods"
+                            value={m}
+                            defaultChecked={o.allowedSendingMethods.includes(m)}
+                          />
+                          {METHOD_LABEL[m]}
+                          {m === "DIRECT_BYO" && !o.googleClientId && (
+                            <span className="text-xs text-faint">(needs their own Google app)</span>
+                          )}
+                          {m === "DIRECT" && !o.allowedSendingMethods.length && o.gmailDirectTrustedAt && (
+                            <span className="text-xs text-faint">(trust confirmed by customer)</span>
+                          )}
+                        </label>
+                      ))}
+                      <label className="flex items-center gap-2 text-sm text-ink">
+                        Default
+                        <select
+                          name="defaultMethod"
+                          defaultValue={o.defaultSendingMethod ?? ""}
+                          className="rounded border border-line bg-white px-2 py-1 text-sm"
+                        >
+                          <option value="">First ticked</option>
+                          {ALL_METHODS.map((m) => (
+                            <option key={m} value={m}>
+                              {METHOD_LABEL[m]}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                      <Button type="submit" variant="secondary" size="sm">
+                        Save
+                      </Button>
+                    </form>
+                  </details>
                 </div>
 
                 <div className="hidden w-48 items-center gap-4 font-mono text-xs text-muted tabular-nums sm:flex">

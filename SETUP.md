@@ -447,6 +447,97 @@ synced for an hour, which almost always means the dispatcher isn't running.
 
 ---
 
+## 9. Shared Apps Script (enterprise option)
+
+One Apps Script owned by inboxrow, used by every sender of the customers you
+enable it for. Each sender authorizes it once; their own triggers then run as
+them on Google's servers. inboxrow stores **no Gmail tokens** for them and
+nothing is created in their Drive. Source: `apps-script/shared/`.
+
+It is unverified under inboxrow's name, so outside a domain whose Workspace
+admin has trusted it, users see Google's warning and count toward a lifetime
+cap of 100 users. That's why it is never offered to self-serve orgs: you turn
+it on per customer in `/admin` (section 10).
+
+### 9.1 Deploy it once
+
+1. Use a Google account inboxrow controls long-term (e.g. a
+   `sending@inboxrow.com` Workspace user). It owns the script; if the account is
+   deleted, every shared-script sender stops.
+2. Create a Cloud project (e.g. `inboxrow-shared-script`), enable the **Gmail
+   API**, and set up the OAuth consent screen: **External**, **In production**,
+   app name `inboxrow`, scopes `gmail.send`, `gmail.metadata`,
+   `script.scriptapp`, `script.external_request`. Don't submit for verification.
+3. As that account, create a new Apps Script project. **Project Settings →
+   Google Cloud Platform project → Change project**, and enter the project
+   number from step 2, so the script uses a client you control (and that admins
+   can trust).
+4. Copy `apps-script/shared/Code.gs` and `apps-script/shared/appsscript.json`
+   into it (turn on "Show appsscript.json" in Project Settings), or
+   `clasp push` from `apps-script/shared/`.
+5. **Project Settings → Script properties:** `INBOXROW_BASE_URL` =
+   `https://app.inboxrow.com`.
+6. **Deploy → New deployment → Web app.** Execute as: **User accessing the web
+   app**. Who has access: **Anyone with a Google account**. Copy the `/exec` URL.
+7. Set in Vercel:
+   - `SHARED_SCRIPT_WEBAPP_URL` = the `/exec` URL
+   - `SHARED_SCRIPT_CLIENT_ID` = the OAuth client ID Apps Script created in the
+     step 2 project (Credentials page, the "Apps Script" client). Customers'
+     Workspace admins trust this ID.
+
+### 9.2 Updating it
+
+- Time-driven triggers run the project's **latest saved code**, so saving a
+  change reaches every sender at once. For changes to `doGet` (the connect
+  page), also publish a new version: Deploy → Manage deployments → Edit → New
+  version, keeping the same deployment so the URL doesn't change.
+- **Never add a scope.** That forces every shared-script sender to re-authorize.
+
+### 9.3 How a sender connects
+
+Settings → Google → **Connect** (shared script) mints a single-use link valid
+for 15 minutes and opens the web app. After Google's consent, the script
+posts the link and the Gmail address it runs as to `/api/shared-script/register`,
+gets a per-sender secret (only its hash is stored), saves it in that user's
+UserProperties, and installs that user's two triggers. Disconnecting deletes
+the secret on our side; the script's next call gets `revoked` and removes its
+own triggers. The daily health cron emails the owner if a shared-script sender
+with live campaigns hasn't checked in for an hour (usually: they removed
+inboxrow's access in their Google account).
+
+---
+
+## 10. Choosing sending methods per customer
+
+| Method | Transport | For | Admin step | Files in Drive | Gmail tokens held by inboxrow |
+| --- | --- | --- | --- | --- | --- |
+| **Direct** | Gmail API | Workspace | Trust `GOOGLE_GMAIL_CLIENT_ID` | None | Yes (encrypted) |
+| **Direct (your Google app)** | Gmail API | Workspace, BYO client | None (their Internal app) | None | Yes (encrypted) |
+| **Apps Script in your Drive** | Individual script | Anyone, incl. @gmail.com | None | One script per sender | No (provisioning token only) |
+| **Shared Apps Script** | Shared script | Enterprise | Trust `SHARED_SCRIPT_CLIENT_ID` | None | No |
+
+**Automatic (default, self-serve signups).** An org with no methods set in
+`/admin` gets the self-serve policy. New signups land on Settings → Google
+right after creating their org, with the best method preselected:
+1. Direct (your Google app), if the org added its own client;
+2. Direct, once an owner/admin confirms their Workspace admin trusted inboxrow;
+3. otherwise Apps Script in your Drive, which works immediately (no warning on
+   Workspace), plus an "upgrade to Direct" prompt with the admin steps.
+The shared script is never offered automatically.
+
+**Managed (customers you deploy).** In `/admin`, open an org's **Sending
+methods**, tick the methods its members may use and pick a default. Members
+then see only those, default first, and "Connect Gmail" uses the default. For
+a managed org, ticking Direct means you've confirmed their Workspace admin
+trusted the client, so the self-serve trust button isn't needed. Changing the
+list never touches existing connections or running campaigns; it only changes
+what members can connect next.
+
+Every connect request is checked against the policy server-side, so a member
+can't reach a method that isn't allowed or isn't set up.
+
+---
+
 ## Quotas & limits (read before scaling)
 
 - **Apps Script email quota** is the real ceiling: ~**1,500 recipients/day** on

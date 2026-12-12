@@ -13,7 +13,9 @@ Gmail** via a bound Apps Script, with a Next.js control plane. Deployed at
   optional "Continue with Google" (login only, non-sensitive scopes). The
   organization plugin owns org / member / invitation.
 - **Sending stays on each user's Gmail**, on *their* daily quota (~1,500/day on
-  Workspace). Each member picks one of two methods in Settings → Google:
+  Workspace). There are four methods; self-serve orgs get the best available
+  one automatically, and you pick per customer in `/admin`
+  ([SETUP.md §10](SETUP.md)). The two main ones:
   - **Direct** (Google Workspace): inboxrow's server sends through the Gmail
     API with `gmail.send` + `gmail.metadata` (headers only). One consent
     screen, nothing in the user's Drive. Needs the customer's Workspace admin
@@ -22,7 +24,10 @@ Gmail** via a bound Apps Script, with a Next.js control plane. Deployed at
   - **Apps Script** (any account, incl. personal @gmail.com): one standalone
     script in the sender's Drive, created with their first campaign and reused
     by every later one, so they authorize Gmail once per Google account.
-  Both share the same claim/caps/render/event code (`src/server/sendBatch.ts`).
+  - Plus **Direct (your Google app)** through an org's own client, and the
+    **Shared Apps Script** enterprise option (one inboxrow-owned script, no
+    Gmail tokens stored; [SETUP.md §9](SETUP.md)).
+  All share the same claim/caps/render/event code (`src/server/sendBatch.ts`).
 - **Two Google connection modes (per org):**
   - **Centralized** (default) — all orgs use inboxrow's one OAuth client
     (`GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET`). Zero setup for customers;

@@ -1,4 +1,6 @@
+import type { SendingMethod } from "@prisma/client";
 import { requireOrg } from "@/server/auth-helpers";
+import { METHOD_LABEL, METHOD_MODE, type MethodUnavailableReason } from "@/server/sendingMethods";
 import { getGoogleStatus } from "@/server/google/status";
 import { isConsumerGmail } from "@/server/sendState";
 import { connectRedirectUri } from "@/server/google/credentials";
@@ -36,15 +38,67 @@ const CONNECT_ERRORS: Record<string, { title: string; body: string }> = {
     title: "Google didn't return a long-lived token",
     body: "Remove inboxrow at myaccount.google.com/permissions, then connect again.",
   },
-  direct_not_trusted: {
+  method_not_trusted: {
     title: "Direct sending isn't enabled for your organization yet",
     body: "An owner or admin turns it on below, once your Google Workspace admin has trusted inboxrow.",
   },
-  direct_not_configured: {
-    title: "Direct sending isn't available on this deployment",
-    body: "inboxrow's Gmail client isn't configured. Use the Apps Script method, or bring your own Google client below.",
+  method_not_configured: {
+    title: "That sending method isn't set up on this deployment",
+    body: "Pick another method below, or contact inboxrow support.",
+  },
+  method_not_allowed: {
+    title: "That sending method isn't enabled for your organization",
+    body: "Your inboxrow plan uses the methods shown below. Contact inboxrow support to change them.",
+  },
+  method_no_byo: {
+    title: "Your organization hasn't added its own Google app",
+    body: "An owner or admin adds it under Organization Google app below.",
+  },
+  method_personal_gmail: {
+    title: "Direct sending is for Google Workspace accounts",
+    body: "Use an Apps Script method for a personal @gmail.com account.",
+  },
+  no_method: {
+    title: "No sending method is available yet",
+    body: "Ask an owner or admin to finish the Google setup below, or contact inboxrow support.",
   },
 };
+
+/** What each method is, in one line, for the option cards. */
+const METHOD_BLURB: Record<SendingMethod, string> = {
+  DIRECT:
+    "inboxrow sends through the Gmail API. One consent screen, nothing added to your Drive, replies tracked from headers only.",
+  DIRECT_BYO:
+    "Same as Direct, through your organization's own Google app, so it never leaves your Workspace's control.",
+  SCRIPT_INDIVIDUAL:
+    "One inboxrow script in your Drive sends for every campaign. Works with personal @gmail.com and without admin help.",
+  SCRIPT_SHARED:
+    "inboxrow's shared Google script runs as you on Google's servers. Nothing in your Drive and no Gmail tokens stored by inboxrow.",
+};
+
+const METHOD_TAG: Record<SendingMethod, string> = {
+  DIRECT: "Google Workspace",
+  DIRECT_BYO: "Your Google app",
+  SCRIPT_INDIVIDUAL: "Any Google account",
+  SCRIPT_SHARED: "Enterprise",
+};
+
+const UNAVAILABLE_TEXT: Record<MethodUnavailableReason, string> = {
+  not_trusted:
+    "Needs a one-time step by your Workspace admin, then an inboxrow owner or admin turns it on below.",
+  not_configured: "Not available on this deployment yet.",
+  no_byo: "Needs your organization's own Google app (see below).",
+  not_allowed: "Not enabled for your organization.",
+  personal_gmail: "Needs a Google Workspace account.",
+};
+
+/** Which method the member's current connection corresponds to. */
+function currentMethod(transport: string | null, clientSource: string | null): SendingMethod | null {
+  if (transport === "GMAIL_API") return clientSource === "byo" ? "DIRECT_BYO" : "DIRECT";
+  if (transport === "SHARED_SCRIPT") return "SCRIPT_SHARED";
+  if (transport === "APPS_SCRIPT") return "SCRIPT_INDIVIDUAL";
+  return null;
+}
 
 const MODE_LABEL: Record<string, string> = {
   byo: "Your own Google app (BYO)",
@@ -55,21 +109,51 @@ const MODE_LABEL: Record<string, string> = {
 export default async function GoogleSettingsPage({
   searchParams,
 }: {
-  searchParams: Promise<{ google?: string; error?: string; mode?: string }>;
+  searchParams: Promise<{ google?: string; error?: string; mode?: string; welcome?: string }>;
 }) {
   const { org, user, role } = await requireOrg();
-  const status = await getGoogleStatus(org.id, user.id);
+  const status = await getGoogleStatus(org.id, user.id, user.email);
   const canManage = role === "owner" || role === "admin" || role === "platform";
   const redirectUri = connectRedirectUri();
   const sp = await searchParams;
+  const { policy } = status;
+
+  const current = currentMethod(status.memberTransport, status.memberClientSource);
+  const directOption = policy.options.find((o) => o.method === "DIRECT");
+  // Self-serve orgs on the individual script get nudged to Direct once their
+  // Workspace admin trusts inboxrow; this card shows owners how.
+  const showTrustCard =
+    !policy.managed && Boolean(status.gmailClientId) && directOption !== undefined;
+  const otherMethods = policy.options.filter((o) => o.method !== current && o.available);
+  const liveOnCurrent = status.memberTransport ? status.memberCampaigns[status.memberTransport] : 0;
+  const liveElsewhere =
+    status.memberCampaigns.APPS_SCRIPT +
+    status.memberCampaigns.GMAIL_API +
+    status.memberCampaigns.SHARED_SCRIPT -
+    liveOnCurrent;
+  const connectHref = (m: SendingMethod) => `/api/google/connect?mode=${METHOD_MODE[m]}`;
+  const showUpgradeNudge =
+    !policy.managed &&
+    current === "SCRIPT_INDIVIDUAL" &&
+    !isConsumerGmail(status.memberEmail) &&
+    directOption?.reason === "not_trusted";
 
   return (
     <div className="max-w-2xl space-y-6">
+      {sp.welcome && !status.memberConnected && (
+        <Banner tone="neutral" title="Last step: connect the Gmail you'll send from">
+          {policy.recommended
+            ? `We've picked the best way for your account: ${METHOD_LABEL[policy.recommended]}. Click Connect Gmail below; you can switch later.`
+            : "An owner or admin needs to finish the Google setup below first."}
+        </Banner>
+      )}
       {sp.google === "connected" && (
         <Banner tone="success" title="Google connected">
-          {sp.mode === "direct"
+          {sp.mode === "direct" || sp.mode === "direct_byo"
             ? "Your Gmail is connected for direct sending. New campaigns you own go live without anything being added to your Drive."
-            : "Your Gmail is linked. Campaigns you own will provision and send from it."}
+            : sp.mode === "shared"
+              ? "Your Gmail is linked to inboxrow's shared sending script. New campaigns you own go live with no further steps."
+              : "Your Gmail is linked. Campaigns you own will provision and send from it."}
         </Banner>
       )}
       {(sp.google === "denied" || sp.google === "error") && (
@@ -109,9 +193,7 @@ export default async function GoogleSettingsPage({
               ? "Not connected"
               : status.memberBrokenAt
                 ? "Needs reconnecting"
-                : status.memberTransport === "GMAIL_API"
-                  ? "Connected · Direct"
-                  : "Connected · Apps Script"}
+                : `Connected · ${current ? METHOD_LABEL[current] : "Gmail"}`}
           </Badge>
         </div>
 
@@ -122,7 +204,9 @@ export default async function GoogleSettingsPage({
               <span className="font-medium text-ink">{status.memberEmail}</span>
               {status.memberTransport === "GMAIL_API"
                 ? ", directly through the Gmail API. Nothing is stored in your Drive; inboxrow can send and read message headers, never message bodies."
-                : ", through one inboxrow script in your Drive that every campaign you own reuses."}
+                : status.memberTransport === "SHARED_SCRIPT"
+                  ? ", through inboxrow's shared Google script, which runs as you on Google's servers. Nothing is in your Drive and inboxrow holds no Gmail tokens."
+                  : ", through one inboxrow script in your Drive that every campaign you own reuses."}
             </p>
             {status.memberBrokenAt && (
               <div className="mt-4 rounded-lg border border-signal-600/20 bg-signal-50 px-3 py-2.5 text-sm leading-relaxed text-ink">
@@ -138,9 +222,9 @@ export default async function GoogleSettingsPage({
                 )}
               </div>
             )}
-            {status.memberTransport === "GMAIL_API" && status.memberLastSyncAt && !status.memberBrokenAt && (
+            {status.memberTransport !== "APPS_SCRIPT" && status.memberLastSyncAt && !status.memberBrokenAt && (
               <p className="mt-2 text-xs text-faint">
-                Replies and bounces last checked{" "}
+                {status.memberTransport === "SHARED_SCRIPT" ? "Script last checked in " : "Replies and bounces last checked "}
                 {status.memberLastSyncAt.toLocaleString("en-US", {
                   month: "short",
                   day: "numeric",
@@ -162,47 +246,45 @@ export default async function GoogleSettingsPage({
                 connect one to raise your quota.
               </div>
             )}
+            {showUpgradeNudge && (
+              <div className="mt-4 rounded-lg border border-line bg-subtle/60 px-3 py-2.5 text-sm leading-relaxed text-ink">
+                <span className="font-semibold">Upgrade to Direct sending.</span>{" "}
+                Once your Google Workspace admin trusts inboxrow (2 minutes,
+                steps below), you can switch: no script in your Drive and faster
+                reply detection.
+              </div>
+            )}
             <div className="mt-4 flex flex-wrap gap-2">
-              <a
-                href={
-                  status.memberTransport === "GMAIL_API"
-                    ? "/api/google/connect?mode=direct"
-                    : "/api/google/connect"
-                }
-                className={buttonClass(status.memberBrokenAt ? "accent" : "secondary", "sm")}
-              >
-                Reconnect
-              </a>
-              {status.memberTransport === "APPS_SCRIPT" && status.direct.allowed && (
-                <a href="/api/google/connect?mode=direct" className={buttonClass("secondary", "sm")}>
-                  Switch to Direct sending
+              {current && (
+                <a
+                  href={connectHref(current)}
+                  className={buttonClass(status.memberBrokenAt ? "accent" : "secondary", "sm")}
+                >
+                  Reconnect
                 </a>
               )}
-              {status.memberTransport === "GMAIL_API" && (
-                <a href="/api/google/connect" className={buttonClass("ghost", "sm")}>
-                  Switch to Apps Script
+              {otherMethods.map((o) => (
+                <a key={o.method} href={connectHref(o.method)} className={buttonClass("ghost", "sm")}>
+                  Switch to {METHOD_LABEL[o.method]}
                 </a>
-              )}
+              ))}
               <form action={disconnectGoogleSendingAction}>
                 <Button type="submit" variant="ghost" size="sm">
                   Disconnect
                 </Button>
               </form>
             </div>
-            {status.memberTransport === "GMAIL_API" && status.memberDirectCampaigns > 0 && (
+            {liveOnCurrent > 0 && (
               <p className="mt-3 text-xs text-faint">
-                {status.memberDirectCampaigns} live campaign
-                {status.memberDirectCampaigns === 1 ? " sends" : "s send"} directly. Switching
-                to Apps Script or disconnecting pauses {status.memberDirectCampaigns === 1 ? "it" : "them"} until
-                you reconnect with Direct sending.
+                {liveOnCurrent} running campaign{liveOnCurrent === 1 ? " uses" : "s use"} this
+                method. Switching or disconnecting pauses {liveOnCurrent === 1 ? "it" : "them"} until
+                you reconnect this way.
               </p>
             )}
-            {status.memberTransport === "APPS_SCRIPT" && status.memberScriptCampaigns > 0 && status.direct.allowed && (
-              <p className="mt-3 text-xs text-faint">
-                Switching only affects new campaigns. Your{" "}
-                {status.memberScriptCampaigns} running campaign
-                {status.memberScriptCampaigns === 1 ? "" : "s"} keep sending
-                through the script until {status.memberScriptCampaigns === 1 ? "it finishes" : "they finish"}.
+            {liveElsewhere > 0 && (
+              <p className="mt-2 text-xs text-faint">
+                {liveElsewhere} other running campaign{liveElsewhere === 1 ? " was" : "s were"} launched
+                on a different method and {liveElsewhere === 1 ? "needs" : "need"} that connection to keep sending.
               </p>
             )}
           </>
@@ -210,129 +292,92 @@ export default async function GoogleSettingsPage({
           <>
             <p className="mt-4 text-sm leading-relaxed text-muted">
               Your emails send from your own Gmail, on your own daily limit (up
-              to ~1,500/day on Workspace). Choose how inboxrow reaches it:
+              to ~1,500/day on Workspace).
             </p>
-            <div className="mt-4 grid gap-3 sm:grid-cols-2">
-              <div className="rounded-xl border border-line p-4">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-sm font-semibold text-ink">Direct</span>
-                  <Badge tone="accent">Google Workspace</Badge>
-                </div>
-                <p className="mt-2 text-sm leading-relaxed text-muted">
-                  inboxrow sends through the Gmail API. One consent screen,
-                  nothing added to your Drive, replies tracked from headers only.
-                </p>
-                {status.direct.allowed ? (
-                  <a
-                    href="/api/google/connect?mode=direct"
-                    className={buttonClass("accent", "sm") + " mt-3 inline-flex"}
-                  >
-                    Connect directly
-                  </a>
-                ) : (
-                  <p className="mt-3 text-xs leading-relaxed text-faint">
-                    {status.direct.reason === "not_trusted"
-                      ? "Needs a one-time step by your Workspace admin, then an inboxrow owner or admin turns it on below."
-                      : "Not available on this deployment yet."}
-                  </p>
-                )}
+            {policy.recommended ? (
+              <a
+                href="/api/google/connect?mode=best"
+                className={buttonClass("accent", "md") + " mt-4 inline-flex"}
+              >
+                Connect Gmail
+              </a>
+            ) : (
+              <p className="mt-4 rounded-lg bg-subtle px-3 py-2 text-sm text-muted">
+                No sending method is available yet — set up a Google app below
+                first{policy.managed ? ", or contact inboxrow support" : ""}.
+              </p>
+            )}
+            {policy.options.length > 1 && (
+              <div className="mt-5 grid gap-3 sm:grid-cols-2">
+                {policy.options.map((o) => (
+                  <div key={o.method} className="rounded-xl border border-line p-4">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-sm font-semibold text-ink">
+                        {METHOD_LABEL[o.method]}
+                      </span>
+                      <Badge tone={o.method === policy.recommended ? "accent" : "neutral"}>
+                        {o.method === policy.recommended ? "Recommended" : METHOD_TAG[o.method]}
+                      </Badge>
+                    </div>
+                    <p className="mt-2 text-sm leading-relaxed text-muted">
+                      {METHOD_BLURB[o.method]}
+                    </p>
+                    {o.available ? (
+                      <a
+                        href={connectHref(o.method)}
+                        className={
+                          buttonClass(o.method === policy.recommended ? "accent" : "secondary", "sm") +
+                          " mt-3 inline-flex"
+                        }
+                      >
+                        Connect this way
+                      </a>
+                    ) : (
+                      <p className="mt-3 text-xs leading-relaxed text-faint">
+                        {o.reason ? UNAVAILABLE_TEXT[o.reason] : ""}
+                      </p>
+                    )}
+                  </div>
+                ))}
               </div>
-              <div className="rounded-xl border border-line p-4">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-sm font-semibold text-ink">Apps Script</span>
-                  <Badge tone="neutral">Any Google account</Badge>
-                </div>
-                <p className="mt-2 text-sm leading-relaxed text-muted">
-                  One inboxrow script in your Drive sends for every campaign.
-                  Works with personal @gmail.com and without admin help.
-                </p>
-                {status.mode === "none" ? (
-                  <p className="mt-3 text-xs text-faint">
-                    No Google app is configured for this organization yet — set
-                    one up below first.
-                  </p>
-                ) : (
-                  <a
-                    href="/api/google/connect"
-                    className={buttonClass("secondary", "sm") + " mt-3 inline-flex"}
-                  >
-                    Connect with Apps Script
-                  </a>
-                )}
-              </div>
-            </div>
+            )}
           </>
         )}
       </Card>
 
-      {/* ── Direct sending: Workspace admin trust (centralized client) ── */}
-      {status.direct.via === "central_gmail" && (
-        <Card className="p-5">
-          <div className="flex items-center justify-between">
-            <SectionTitle>Direct sending for your Workspace</SectionTitle>
-            <Badge tone={status.directTrustedAt ? "success" : "warning"}>
-              {status.directTrustedAt ? "On" : "Off"}
-            </Badge>
-          </div>
-          <p className="mt-4 text-sm leading-relaxed text-muted">
-            Your Google Workspace admin approves inboxrow once for your whole
-            domain. After that, every member connects with a single consent
-            screen and no script or file is created in anyone's Drive.
-          </p>
-          <div className="mt-5 rounded-xl border border-line bg-subtle/50 p-4">
-            <p className="text-xs font-semibold uppercase tracking-wide text-muted">
-              For your Google Workspace admin (about 2 minutes)
-            </p>
-            <ol className="mt-2 list-decimal space-y-1.5 pl-5 text-sm text-muted">
-              <li>
-                Open the{" "}
-                <a
-                  className="text-accent-700 hover:underline"
-                  href="https://admin.google.com/ac/owl/list?tab=configuredApps"
-                  target="_blank"
-                  rel="noreferrer"
-                >
-                  Google Admin console → Security → API controls → Manage
-                  third-party app access
-                </a>
-                .
-              </li>
-              <li>
-                Click <b>Configure new app</b> and search for this client ID:
-                {status.gmailClientId ? (
-                  <code className="mt-1 block break-all rounded bg-ink/90 px-2 py-1 font-mono text-[11px] text-white">
-                    {status.gmailClientId}
-                  </code>
-                ) : null}
-              </li>
-              <li>
-                Select <b>inboxrow</b>, choose who it applies to, and set access
-                to <b>Trusted</b>.
-              </li>
-            </ol>
-          </div>
-          {canManage ? (
-            status.directTrustedAt ? (
-              <form action={clearGmailTrustAction} className="mt-4">
-                <Button type="submit" variant="ghost" size="sm">
-                  Turn off for new connections
-                </Button>
-              </form>
-            ) : (
-              <form action={confirmGmailTrustAction} className="mt-4">
-                <Button type="submit" variant="accent" size="md">
-                  Our admin has trusted inboxrow, turn it on
-                </Button>
-              </form>
-            )
-          ) : (
-            <p className="mt-4 text-sm text-faint">
-              An organization owner or admin turns this on once your Workspace
-              admin has done the step above.
-            </p>
-          )}
-        </Card>
+      {/* ── Direct sending: Workspace admin trust (self-serve orgs) ── */}
+      {showTrustCard && (
+        <TrustCard
+          title="Direct sending for your Workspace"
+          on={Boolean(status.directTrustedAt)}
+          clientId={status.gmailClientId}
+          canManage={canManage}
+          showToggle
+        />
       )}
+
+      {/* ── Managed orgs: the client IDs their admin must trust ── */}
+      {policy.managed &&
+        policy.options.some((o) => o.method === "DIRECT" && o.available) && (
+          <TrustCard
+            title="Direct sending: Workspace admin step"
+            on
+            clientId={status.gmailClientId}
+            canManage={canManage}
+            showToggle={false}
+          />
+        )}
+      {policy.managed &&
+        policy.options.some((o) => o.method === "SCRIPT_SHARED" && o.available) &&
+        status.sharedScriptClientId && (
+          <TrustCard
+            title="Shared script: Workspace admin step"
+            on
+            clientId={status.sharedScriptClientId}
+            canManage={canManage}
+            showToggle={false}
+          />
+        )}
 
       {/* ── Org-level Google app (BYO vs centralized) ────────────── */}
       <Card className="p-5">
@@ -454,5 +499,88 @@ export default async function GoogleSettingsPage({
         )}
       </Card>
     </div>
+  );
+}
+
+/** The Workspace admin's one-time "trust this client" steps. */
+function TrustCard({
+  title,
+  on,
+  clientId,
+  canManage,
+  showToggle,
+}: {
+  title: string;
+  on: boolean;
+  clientId: string | null;
+  canManage: boolean;
+  showToggle: boolean;
+}) {
+  return (
+    <Card className="p-5">
+      <div className="flex items-center justify-between">
+        <SectionTitle>{title}</SectionTitle>
+        {showToggle && <Badge tone={on ? "success" : "warning"}>{on ? "On" : "Off"}</Badge>}
+      </div>
+      <p className="mt-4 text-sm leading-relaxed text-muted">
+        Your Google Workspace admin approves inboxrow once for your whole domain.
+        After that, members connect with a single consent screen, without
+        Google's "unverified app" warning, and no file is created in anyone's
+        Drive.
+      </p>
+      <div className="mt-5 rounded-xl border border-line bg-subtle/50 p-4">
+        <p className="text-xs font-semibold uppercase tracking-wide text-muted">
+          For your Google Workspace admin (about 2 minutes)
+        </p>
+        <ol className="mt-2 list-decimal space-y-1.5 pl-5 text-sm text-muted">
+          <li>
+            Open the{" "}
+            <a
+              className="text-accent-700 hover:underline"
+              href="https://admin.google.com/ac/owl/list?tab=configuredApps"
+              target="_blank"
+              rel="noreferrer"
+            >
+              Google Admin console → Security → API controls → Manage
+              third-party app access
+            </a>
+            .
+          </li>
+          <li>
+            Click <b>Configure new app</b> and search for this client ID:
+            {clientId ? (
+              <code className="mt-1 block break-all rounded bg-ink/90 px-2 py-1 font-mono text-[11px] text-white">
+                {clientId}
+              </code>
+            ) : null}
+          </li>
+          <li>
+            Select <b>inboxrow</b>, choose who it applies to, and set access to{" "}
+            <b>Trusted</b>.
+          </li>
+        </ol>
+      </div>
+      {showToggle &&
+        (canManage ? (
+          on ? (
+            <form action={clearGmailTrustAction} className="mt-4">
+              <Button type="submit" variant="ghost" size="sm">
+                Turn off for new connections
+              </Button>
+            </form>
+          ) : (
+            <form action={confirmGmailTrustAction} className="mt-4">
+              <Button type="submit" variant="accent" size="md">
+                Our admin has trusted inboxrow, turn it on
+              </Button>
+            </form>
+          )
+        ) : (
+          <p className="mt-4 text-sm text-faint">
+            An organization owner or admin turns this on once your Workspace
+            admin has done the step above.
+          </p>
+        ))}
+    </Card>
   );
 }

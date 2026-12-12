@@ -124,6 +124,14 @@ model Organization {
   // BYO orgs don't need it: their own Internal client is exempt.
   gmailDirectTrustedAt DateTime?
 
+  // ── Sending-method policy ────────────────────────────────────────────
+  // Empty = automatic (self-serve signups): members are offered every method
+  // that works for them, with the best one recommended, and never SCRIPT_SHARED.
+  // Non-empty = managed by a platform admin in /admin: members only see these.
+  allowedSendingMethods SendingMethod[] @default([])
+  // Managed orgs: the method shown first and used by "Connect Gmail".
+  defaultSendingMethod  SendingMethod?
+
   members            Member[]
   invitations        Invitation[]
   campaigns          Campaign[]
@@ -142,9 +150,25 @@ model Organization {
 //  GMAIL_API    inboxrow's server calls the Gmail API with gmail.send +
 //               gmail.metadata. No files in the user's Drive. Workspace only,
 //               via an admin-trusted or BYO Internal OAuth client.
+//  SHARED_SCRIPT one inboxrow-owned Apps Script that each sender authorizes
+//               (enterprise option). Runs as the sender on Google's servers;
+//               inboxrow stores no Gmail tokens and nothing is in their Drive.
 enum SendingTransport {
   APPS_SCRIPT
   GMAIL_API
+  SHARED_SCRIPT
+}
+
+// The sending options an org can be offered (see src/server/sendingMethods.ts).
+//  DIRECT             GMAIL_API through inboxrow's admin-trusted Gmail client
+//  DIRECT_BYO         GMAIL_API through the org's own Internal OAuth client
+//  SCRIPT_INDIVIDUAL  APPS_SCRIPT, one script in each sender's Drive
+//  SCRIPT_SHARED      SHARED_SCRIPT, inboxrow's one shared script
+enum SendingMethod {
+  DIRECT
+  DIRECT_BYO
+  SCRIPT_INDIVIDUAL
+  SCRIPT_SHARED
 }
 
 // A member's linked Google SENDING account within an org. Distinct from the
@@ -182,12 +206,30 @@ model GoogleSendingConnection {
   lastSendAt          DateTime?
   // Lease so overlapping dispatcher runs never drive the same mailbox at once.
   dispatchLockedUntil DateTime?
+  // SHARED_SCRIPT only: sha256 of the per-sender secret the shared script keeps
+  // in that user's UserProperties and sends on every call. Only the hash is
+  // stored, so a database leak can't be replayed against the API.
+  sharedSecretHash    String?          @unique
   createdAt           DateTime         @default(now())
   updatedAt           DateTime         @updatedAt
 
   @@unique([organizationId, userId])
   @@index([userId])
   @@index([transport])
+}
+
+// Single-use, short-lived link that binds a sender's Google account to their
+// inboxrow membership when they first open the shared Apps Script. The id is
+// the nonce carried (signed) in the link; usedAt makes it one-time.
+model SenderLinkToken {
+  id             String    @id
+  organizationId String
+  userId         String
+  expiresAt      DateTime
+  usedAt         DateTime?
+  createdAt      DateTime  @default(now())
+
+  @@index([userId])
 }
 
 model Member {

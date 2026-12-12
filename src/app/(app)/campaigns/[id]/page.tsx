@@ -137,9 +137,10 @@ export default async function CampaignDetail({
   }
   const chartData = Array.from(byDay.values());
 
-  // "Provisioned" = the sending script exists, or the campaign went live on
-  // direct Gmail sending (which needs no script and no separate authorization).
-  const directCampaign = campaign.transport === "GMAIL_API";
+  // "Provisioned" = the sending script exists, or the campaign went live on a
+  // method with no per-campaign setup (Direct, or the shared script), which
+  // also needs no separate authorization.
+  const directCampaign = campaign.transport !== "APPS_SCRIPT";
   const provisioned = Boolean(campaign.scriptId) || (directCampaign && campaign.status !== "DRAFT");
   const authorized = Boolean(campaign.authorizedAt);
   const live = authorized && campaign.status === "ACTIVE";
@@ -162,7 +163,8 @@ export default async function CampaignDetail({
     : null;
   const googleMissing = !provisioned && !senderConn;
   // How this campaign sends (or will send, once set up).
-  const sendsDirect = provisioned ? directCampaign : senderConn?.transport === "GMAIL_API";
+  const senderTransport = provisioned ? campaign.transport : senderConn?.transport;
+  const sendsDirect = senderTransport === "GMAIL_API" || senderTransport === "SHARED_SCRIPT";
   const senderBroken = Boolean(sendsDirect && senderConn?.brokenAt);
   const consumerSender = senderConn
     ? isConsumerGmail(senderConn.googleEmail)
@@ -301,7 +303,9 @@ export default async function CampaignDetail({
               state={provisioned ? "done" : "current"}
               title={sendsDirect ? "Go live" : "Set up sending"}
               description={
-                sendsDirect
+                senderTransport === "SHARED_SCRIPT"
+                  ? "Sends through inboxrow's shared script, which you authorized when you connected. Nothing is added to your Drive."
+                  : sendsDirect
                   ? "Sends directly through your connected Gmail. Nothing is added to your Drive."
                   : "Connects this campaign to your sending script in Google Apps Script. Your first campaign creates it; later ones reuse it."
               }
@@ -313,7 +317,7 @@ export default async function CampaignDetail({
               title="Authorize Gmail"
               description={
                 sendsDirect
-                  ? "Already done when you connected Gmail for direct sending."
+                  ? "Already done when you connected your Gmail."
                   : "Once per Google account — later campaigns skip this step. Sending runs on your own account and quota."
               }
               action={

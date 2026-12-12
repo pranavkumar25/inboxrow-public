@@ -179,18 +179,23 @@ async function activate(
 }
 
 /**
- * Take a campaign live on DIRECT sending (GMAIL_API): nothing to create in the
- * sender's Google account and nothing to authorize, because the member already
- * granted gmail.send + gmail.metadata when they connected. The server
- * dispatcher picks the campaign up on its next run.
+ * Take a campaign live without creating anything in the sender's Google
+ * account, for the two methods that need no per-campaign setup:
+ *   - GMAIL_API (Direct): the member granted gmail.send + gmail.metadata when
+ *     they connected; the server dispatcher picks the campaign up next run.
+ *   - SHARED_SCRIPT: the member authorized inboxrow's shared script when they
+ *     connected; their own triggers pick the campaign up on their next poll.
  *
  * Uses the same atomic DRAFT claim as provisionCampaign, so a double click
  * can't activate twice.
  */
-export async function activateDirectCampaign(campaignId: string): Promise<ProvisionResult> {
+export async function activateWithoutScript(
+  campaignId: string,
+  transport: "GMAIL_API" | "SHARED_SCRIPT",
+): Promise<ProvisionResult> {
   const claim = await prisma.campaign.updateMany({
     where: { id: campaignId, status: "DRAFT", scriptId: null },
-    data: { status: "ACTIVE", transport: "GMAIL_API", authorizedAt: new Date() },
+    data: { status: "ACTIVE", transport, authorizedAt: new Date() },
   });
   if (claim.count !== 1) throw new ProvisionConflictError();
   void notifyCampaignLaunched(campaignId);

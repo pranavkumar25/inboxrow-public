@@ -5,7 +5,7 @@ import { getSendingClientForCampaign, GoogleNotConnectedError } from "@/server/g
 import { NoGoogleClientError } from "@/server/google/credentials";
 import {
   provisionCampaign,
-  activateDirectCampaign,
+  activateWithoutScript,
   ProvisionConflictError,
 } from "@/server/google/provision";
 
@@ -32,9 +32,9 @@ export async function POST(_req: Request, { params }: Ctx) {
   }
 
   try {
-    // The sender's connection decides the transport: a DIRECT connection goes
-    // live with no Google artifacts at all; otherwise the campaign joins (or
-    // creates) the sender's Apps Script.
+    // The sender's connection decides the transport: DIRECT and SHARED_SCRIPT
+    // connections go live with no Google artifacts at all; otherwise the
+    // campaign joins (or creates) the sender's own Apps Script.
     const senderConn = campaign.createdById
       ? await prisma.googleSendingConnection.findUnique({
           where: {
@@ -53,7 +53,13 @@ export async function POST(_req: Request, { params }: Ctx) {
           "Google stopped accepting inboxrow's access to this Gmail account. Reconnect it in Settings → Google, then try again.",
         );
       }
-      return NextResponse.json({ transport: "GMAIL_API", ...(await activateDirectCampaign(id)) });
+      return NextResponse.json({ transport: "GMAIL_API", ...(await activateWithoutScript(id, "GMAIL_API")) });
+    }
+    if (senderConn?.transport === "SHARED_SCRIPT") {
+      return NextResponse.json({
+        transport: "SHARED_SCRIPT",
+        ...(await activateWithoutScript(id, "SHARED_SCRIPT")),
+      });
     }
 
     // Provisions under the campaign owner's (createdById) connected Google

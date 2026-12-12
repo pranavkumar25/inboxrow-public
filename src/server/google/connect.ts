@@ -3,7 +3,8 @@ import { prisma } from "@/server/db";
 import { encrypt, sign } from "@/server/crypto";
 import {
   resolveOAuthClient,
-  resolveDirectClient,
+  centralGmailClient,
+  NoGoogleClientError,
   connectRedirectUri,
   SENDING_SCOPES,
   DIRECT_SCOPES,
@@ -24,11 +25,15 @@ import { isConsumerGmail } from "@/server/sendState";
 export const CONNECT_NONCE_COOKIE = "g_connect_nonce";
 
 /**
- * Which sending method the member is connecting:
- *   script  provisioning scopes for the per-sender Apps Script (APPS_SCRIPT)
- *   direct  gmail.send + gmail.metadata for server-side sending (GMAIL_API)
+ * Which sending method the member is connecting through OAuth:
+ *   script      provisioning scopes for the per-sender Apps Script (APPS_SCRIPT)
+ *   direct      gmail.send + gmail.metadata via inboxrow's Gmail client (GMAIL_API)
+ *   direct_byo  the same scopes via the org's own Internal client (GMAIL_API)
+ * (The shared script has no OAuth step here; see sharedScript.ts.)
  */
-export type ConnectMode = "script" | "direct";
+export type ConnectMode = "script" | "direct" | "direct_byo";
+
+const isDirect = (mode: ConnectMode) => mode === "direct" || mode === "direct_byo";
 
 type StatePayload = { orgId: string; userId: string; nonce: string; mode: ConnectMode };
 
@@ -50,33 +55,18 @@ async function clientForMode(orgId: string, mode: ConnectMode): Promise<OAuthCli
     select: { googleClientId: true, googleClientSecret: true },
   });
   if (!org) throw new Error("Organization not found");
-  return mode === "direct" ? resolveDirectClient(org) : resolveOAuthClient(org);
-}
-
-/**
- * Whether members of this org may start a DIRECT connection:
- *   - BYO orgs: always (their own Internal client is exempt from verification),
- *   - centralized: only once inboxrow's Gmail client is configured AND an
- *     owner/admin has confirmed their Workspace admin trusts it. Keeping
- *     untrusted domains away from the consent screen protects the client's
- *     100-user cap for everyone else.
- */
-export async function directAvailability(orgId: string): Promise<{
-  allowed: boolean;
-  via: "byo" | "central_gmail" | null;
-  reason: "ok" | "not_configured" | "not_trusted";
-}> {
-  const org = await prisma.organization.findUnique({
-    where: { id: orgId },
-    select: { googleClientId: true, gmailDirectTrustedAt: true },
-  });
-  if (org?.googleClientId) return { allowed: true, via: "byo", reason: "ok" };
-  const configured = Boolean(
-    process.env.GOOGLE_GMAIL_CLIENT_ID && process.env.GOOGLE_GMAIL_CLIENT_SECRET,
-  );
-  if (!configured) return { allowed: false, via: null, reason: "not_configured" };
-  if (!org?.gmailDirectTrustedAt) return { allowed: false, via: "central_gmail", reason: "not_trusted" };
-  return { allowed: true, via: "central_gmail", reason: "ok" };
+  if (mode === "direct") {
+    const central = centralGmailClient();
+    if (!central) throw new NoGoogleClientError("inboxrow's Gmail client (GOOGLE_GMAIL_CLIENT_ID/SECRET) isn't configured.");
+    return central;
+  }
+  if (mode === "direct_byo") {
+    if (!org.googleClientId || !org.googleClientSecret) {
+      throw new NoGoogleClientError("This organization hasn't added its own Google client yet.");
+    }
+    return resolveOAuthClient(org);
+  }
+  return resolveOAuthClient(org);
 }
 
 /** Tamper-proof `state`: base64url(JSON) + "." + HMAC, tying the callback to
@@ -102,7 +92,8 @@ export function decodeState(state: string | null): StatePayload | null {
         orgId: parsed.orgId,
         userId: parsed.userId,
         nonce: parsed.nonce,
-        mode: parsed.mode === "direct" ? "direct" : "script",
+        mode:
+          parsed.mode === "direct" || parsed.mode === "direct_byo" ? parsed.mode : "script",
       };
     }
   } catch {
@@ -129,11 +120,11 @@ export async function buildConnectUrl(
     access_type: "offline", // request a refresh token
     // Force refresh_token issuance on re-consent; for direct, also let the
     // member pick which Google account (often not the browser's default).
-    prompt: mode === "direct" ? "consent select_account" : "consent",
+    prompt: isDirect(mode) ? "consent select_account" : "consent",
     // Direct asks for exactly its two Gmail scopes, so the granted-scope check
     // below sees only what this consent granted.
-    include_granted_scopes: mode !== "direct",
-    scope: mode === "direct" ? DIRECT_SCOPES : SENDING_SCOPES,
+    include_granted_scopes: !isDirect(mode),
+    scope: isDirect(mode) ? DIRECT_SCOPES : SENDING_SCOPES,
     state: encodeState({ orgId, userId, nonce, mode }),
   });
 }
@@ -185,8 +176,8 @@ export async function handleConnectCallback(
   const encAccess = tokens.access_token ? encrypt(tokens.access_token) : null;
   const encRefresh = tokens.refresh_token ? encrypt(tokens.refresh_token) : null;
   const expiresAt = tokens.expiry_date ? new Date(tokens.expiry_date) : null;
-  const scope = tokens.scope ?? (mode === "direct" ? DIRECT_SCOPES : SENDING_SCOPES).join(" ");
-  const transport = mode === "direct" ? "GMAIL_API" : "APPS_SCRIPT";
+  const scope = tokens.scope ?? (isDirect(mode) ? DIRECT_SCOPES : SENDING_SCOPES).join(" ");
+  const transport = isDirect(mode) ? "GMAIL_API" : "APPS_SCRIPT";
 
   const existing = await prisma.googleSendingConnection.findUnique({
     where: { organizationId_userId: { organizationId: orgId, userId } },
@@ -194,7 +185,7 @@ export async function handleConnectCallback(
   });
 
   let gmailHistoryId: string | null = null;
-  if (mode === "direct") {
+  if (isDirect(mode)) {
     // Revoking drops the member's whole grant for this client, so skip it when
     // their current, working connection uses the same client.
     const sameClientInUse =
@@ -253,6 +244,7 @@ export async function handleConnectCallback(
   const health = {
     transport,
     clientSource: client.source,
+    sharedSecretHash: null,
     brokenAt: null,
     brokenReason: null,
     gmailHistoryId,
