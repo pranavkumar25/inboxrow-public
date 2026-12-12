@@ -59,5 +59,26 @@ export async function GET(req: Request) {
     notified++;
   }
 
-  return NextResponse.json({ scanned: unauthorized.length, notified });
+  // Direct (GMAIL_API) campaigns depend on /api/cron/dispatch being called
+  // every minute by an external scheduler (see SETUP.md). If that scheduler is
+  // missing or failing, they silently stop. A healthy mailbox syncs every few
+  // minutes, so one untouched for an hour means the dispatcher isn't running.
+  const staleCutoff = new Date(Date.now() - 60 * 60 * 1000);
+  const staleDirect = await prisma.googleSendingConnection.count({
+    where: {
+      transport: "GMAIL_API",
+      brokenAt: null,
+      OR: [{ lastSyncAt: null }, { lastSyncAt: { lt: staleCutoff } }],
+      user: {
+        createdCampaigns: { some: { transport: "GMAIL_API", status: "ACTIVE" } },
+      },
+    },
+  });
+  if (staleDirect > 0) {
+    console.error(
+      `[campaign-health] ${staleDirect} direct-sending mailbox(es) not synced in over an hour — is /api/cron/dispatch being called every minute?`,
+    );
+  }
+
+  return NextResponse.json({ scanned: unauthorized.length, notified, staleDirect });
 }

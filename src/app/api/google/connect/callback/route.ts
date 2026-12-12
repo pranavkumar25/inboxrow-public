@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import {
   handleConnectCallback,
   CONNECT_NONCE_COOKIE,
+  ConnectError,
 } from "@/server/google/connect";
 import { getOrgContextForApi } from "@/server/auth-helpers";
 
@@ -26,21 +27,22 @@ export async function GET(req: NextRequest) {
   };
 
   if (error || !code) {
-    return clearCookie(NextResponse.redirect(`${base}/settings?google=denied`));
+    return clearCookie(NextResponse.redirect(`${base}/settings/google?google=denied`));
   }
 
   const cookieNonce = req.cookies.get(CONNECT_NONCE_COOKIE)?.value ?? null;
   const ctx = await getOrgContextForApi();
 
   try {
-    await handleConnectCallback(code, state, {
+    const result = await handleConnectCallback(code, state, {
       cookieNonce,
       sessionUserId: ctx?.user.id ?? null,
     });
     return clearCookie(
-      NextResponse.redirect(`${base}/settings?google=connected`),
+      NextResponse.redirect(`${base}/settings/google?google=connected&mode=${result.mode}`),
     );
-  } catch {
-    return clearCookie(NextResponse.redirect(`${base}/settings?google=error`));
+  } catch (err) {
+    const reason = err instanceof ConnectError ? err.code : "error";
+    return clearCookie(NextResponse.redirect(`${base}/settings/google?google=${reason}`));
   }
 }

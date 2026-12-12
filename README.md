@@ -12,11 +12,17 @@ Gmail** via a bound Apps Script, with a Next.js control plane. Deployed at
 - **Auth.** [BetterAuth](https://better-auth.com) — email/password plus an
   optional "Continue with Google" (login only, non-sensitive scopes). The
   organization plugin owns org / member / invitation.
-- **Sending stays on each user's Gmail.** Each sender gets one standalone
-  **Apps Script** in *their* Drive, created with their first campaign and reused
-  by every later one, so they authorize Gmail once per Google account. The
-  script sends from *their* Gmail on *their* daily quota (~1,500/day on
-  Workspace). inboxrow's server never sends mail itself.
+- **Sending stays on each user's Gmail**, on *their* daily quota (~1,500/day on
+  Workspace). Each member picks one of two methods in Settings → Google:
+  - **Direct** (Google Workspace): inboxrow's server sends through the Gmail
+    API with `gmail.send` + `gmail.metadata` (headers only). One consent
+    screen, nothing in the user's Drive. Needs the customer's Workspace admin
+    to trust inboxrow's Gmail client once (or a BYO client). Driven by the
+    per-minute `/api/cron/dispatch`. See [SETUP.md §8](SETUP.md).
+  - **Apps Script** (any account, incl. personal @gmail.com): one standalone
+    script in the sender's Drive, created with their first campaign and reused
+    by every later one, so they authorize Gmail once per Google account.
+  Both share the same claim/caps/render/event code (`src/server/sendBatch.ts`).
 - **Two Google connection modes (per org):**
   - **Centralized** (default) — all orgs use inboxrow's one OAuth client
     (`GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET`). Zero setup for customers;

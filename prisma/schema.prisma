@@ -115,6 +115,15 @@ model Organization {
   googleClientId     String? @db.Text // encrypted; null => use centralized app
   googleClientSecret String? @db.Text // encrypted; null => use centralized app
 
+  // ── Direct Gmail sending (no Apps Script) ────────────────────────────
+  // Set when an owner/admin confirms their Google Workspace admin has marked
+  // inboxrow's Gmail client as "Trusted" (Admin console > API controls). It
+  // gates the "Direct" connect button for members on the centralized client,
+  // so people from untrusted domains never reach the unverified consent screen
+  // (each of them would count toward Google's 100-user cap for that client).
+  // BYO orgs don't need it: their own Internal client is exempt.
+  gmailDirectTrustedAt DateTime?
+
   members            Member[]
   invitations        Invitation[]
   campaigns          Campaign[]
@@ -127,6 +136,17 @@ model Organization {
   @@map("organization")
 }
 
+// How a member's campaigns reach Gmail.
+//  APPS_SCRIPT  one standalone script per sender in their Drive (any account,
+//               incl. personal @gmail.com). The script holds the Gmail grant.
+//  GMAIL_API    inboxrow's server calls the Gmail API with gmail.send +
+//               gmail.metadata. No files in the user's Drive. Workspace only,
+//               via an admin-trusted or BYO Internal OAuth client.
+enum SendingTransport {
+  APPS_SCRIPT
+  GMAIL_API
+}
+
 // A member's linked Google SENDING account within an org. Distinct from the
 // BetterAuth `account` row used for login: this holds the sensitive-scope
 // (Sheets/Drive/Apps Script) OAuth grant used to provision each campaign's
@@ -134,22 +154,40 @@ model Organization {
 // Tokens are stored AES-256-GCM encrypted. One connection per (org, member)
 // because the org's OAuth client (BYO or centralized) is what was consented to.
 model GoogleSendingConnection {
-  id             String       @id @default(cuid())
-  organizationId String
-  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
-  userId         String
-  user           User         @relation(fields: [userId], references: [id], onDelete: Cascade)
-  googleEmail    String // the connected Google account address
-  googleSub      String // Google account id (the OIDC `sub`)
-  accessToken    String?      @db.Text // encrypted
-  refreshToken   String?      @db.Text // encrypted
-  expiresAt      DateTime?
-  scope          String?      @db.Text
-  createdAt      DateTime     @default(now())
-  updatedAt      DateTime     @updatedAt
+  id                  String           @id @default(cuid())
+  organizationId      String
+  organization        Organization     @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  userId              String
+  user                User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  googleEmail         String // the connected Google account address
+  googleSub           String // Google account id (the OIDC `sub`)
+  accessToken         String?          @db.Text // encrypted
+  refreshToken        String?          @db.Text // encrypted
+  expiresAt           DateTime?
+  scope               String?          @db.Text
+  transport           SendingTransport @default(APPS_SCRIPT)
+  // Which OAuth client issued these tokens: "byo" | "central" | "central_gmail".
+  // Refreshes must use the SAME client, even if the org's BYO setting changes
+  // later. Null on rows created before direct sending (resolved as before).
+  clientSource        String?
+  // ── GMAIL_API health + sync state (unused for APPS_SCRIPT) ──
+  // Set when Google rejects the grant (revoked, password reset, admin untrust).
+  // The dispatcher skips the mailbox until the member reconnects.
+  brokenAt            DateTime?
+  brokenReason        String?          @db.Text
+  // Gmail history cursor for reply/bounce detection.
+  gmailHistoryId      String?
+  lastSyncAt          DateTime?
+  // Last direct send from this mailbox, so pacing holds across dispatcher runs.
+  lastSendAt          DateTime?
+  // Lease so overlapping dispatcher runs never drive the same mailbox at once.
+  dispatchLockedUntil DateTime?
+  createdAt           DateTime         @default(now())
+  updatedAt           DateTime         @updatedAt
 
   @@unique([organizationId, userId])
   @@index([userId])
+  @@index([transport])
 }
 
 model Member {
@@ -255,6 +293,10 @@ model Campaign {
   // + Apps Script from the sender's Drive (after completion + a grace period).
   // Idempotency guard so the cron never re-attempts an already-cleaned campaign.
   resourcesDeletedAt DateTime?
+  // Fixed when the campaign goes live, from the sender's connection at the time.
+  // APPS_SCRIPT campaigns are driven by the sender's script; GMAIL_API ones by
+  // the server dispatcher (/api/cron/dispatch).
+  transport          SendingTransport       @default(APPS_SCRIPT)
   steps              SequenceStep[]
   contacts           Contact[]
   events             Event[]
@@ -263,6 +305,7 @@ model Campaign {
   updatedAt          DateTime               @updatedAt
 
   @@index([organizationId, status])
+  @@index([transport, status])
 }
 
 /**
@@ -302,28 +345,35 @@ model SequenceStep {
 }
 
 model Contact {
-  id          String        @id @default(cuid())
-  campaignId  String
-  campaign    Campaign      @relation(fields: [campaignId], references: [id], onDelete: Cascade)
-  email       String
-  firstName   String?
-  lastName    String?
-  company     String?
-  fields      Json? // arbitrary merge fields from the CSV
-  status      ContactStatus @default(QUEUED)
-  currentStep Int           @default(0)
-  threadId    String? // Gmail thread, for reply detection + threaded follow-ups
+  id             String        @id @default(cuid())
+  campaignId     String
+  campaign       Campaign      @relation(fields: [campaignId], references: [id], onDelete: Cascade)
+  email          String
+  firstName      String?
+  lastName       String?
+  company        String?
+  fields         Json? // arbitrary merge fields from the CSV
+  status         ContactStatus @default(QUEUED)
+  currentStep    Int           @default(0)
+  threadId       String? // Gmail thread, for reply detection + threaded follow-ups
   // RFC Message-ID of this contact's INITIAL send. The server uses it to build
   // In-Reply-To / References on follow-ups so they thread on the recipient's
   // side — captured once, reported back by the script after the first send.
-  messageId   String?
-  lastSentAt  DateTime?
+  messageId      String?
+  lastSentAt     DateTime?
   // Server-owned send scheduling (pull model). nextSendAt = when currentStep is
   // due (null = due now); claimedAt = handed to a sender run, cleared on result.
-  nextSendAt  DateTime?
-  claimedAt   DateTime?
-  events      Event[]
-  createdAt   DateTime      @default(now())
+  nextSendAt     DateTime?
+  claimedAt      DateTime?
+  // Direct (GMAIL_API) sends only: an opaque key written into the message's
+  // X-Inboxrow-Send header just before calling Gmail, cleared once the outcome
+  // is known. If a send times out with no answer, the next attempt first looks
+  // for this key in the mailbox's Sent mail, so an uncertain send is recorded
+  // instead of being sent twice.
+  sendAttemptKey String?
+  sendAttemptAt  DateTime?
+  events         Event[]
+  createdAt      DateTime      @default(now())
 
   @@unique([campaignId, email])
   @@index([campaignId, status])

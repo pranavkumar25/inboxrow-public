@@ -23,11 +23,34 @@ export const SENDING_SCOPES = [
   "https://www.googleapis.com/auth/script.deployments",
 ];
 
+/**
+ * Scopes for the DIRECT (GMAIL_API) sending connection. No Drive or Apps Script
+ * access at all: inboxrow's server sends and watches replies itself.
+ *
+ *   gmail.send      send mail as the user (sensitive; cannot read the mailbox)
+ *   gmail.metadata  read headers and labels only, never bodies (restricted).
+ *                   Needed for the sent Message-ID (threaded follow-ups) and
+ *                   for spotting replies and bounces via Gmail history.
+ */
+export const GMAIL_SEND_SCOPE = "https://www.googleapis.com/auth/gmail.send";
+export const GMAIL_METADATA_SCOPE = "https://www.googleapis.com/auth/gmail.metadata";
+export const DIRECT_REQUIRED_SCOPES = [GMAIL_SEND_SCOPE, GMAIL_METADATA_SCOPE];
+export const DIRECT_SCOPES = ["openid", "email", "profile", ...DIRECT_REQUIRED_SCOPES];
+
+/**
+ * Which OAuth client issued a connection's tokens:
+ *   byo            the org's own Google Cloud client (Internal, exempt)
+ *   central        inboxrow's main client (login + Apps Script provisioning)
+ *   central_gmail  inboxrow's separate Gmail client for direct sending, in its
+ *                  own Cloud project so its unverified status and user cap can
+ *                  never affect sign-in or script provisioning
+ */
+export type ClientSource = "byo" | "central" | "central_gmail";
+
 export type OAuthClientCreds = {
   clientId: string;
   clientSecret: string;
-  /** "byo" when the org supplied its own client, "central" for inboxrow's. */
-  source: "byo" | "central";
+  source: ClientSource;
 };
 
 /** Raised when neither the org nor the environment provides an OAuth client. */
@@ -64,6 +87,58 @@ export function resolveOAuthClient(org: {
     return { clientId, clientSecret, source: "central" };
   }
   throw new NoGoogleClientError();
+}
+
+/** inboxrow's dedicated Gmail client for direct sending, if configured. */
+export function centralGmailClient(): OAuthClientCreds | null {
+  const clientId = process.env.GOOGLE_GMAIL_CLIENT_ID;
+  const clientSecret = process.env.GOOGLE_GMAIL_CLIENT_SECRET;
+  return clientId && clientSecret
+    ? { clientId, clientSecret, source: "central_gmail" }
+    : null;
+}
+
+/**
+ * The OAuth client for a DIRECT sending connection: the org's BYO client when
+ * it has one (Internal to their Workspace, so exempt from verification), else
+ * inboxrow's dedicated Gmail client. Never the main central client, which must
+ * not ask for restricted Gmail scopes.
+ */
+export function resolveDirectClient(org: {
+  googleClientId: string | null;
+  googleClientSecret: string | null;
+}): OAuthClientCreds {
+  if (org.googleClientId && org.googleClientSecret) {
+    return resolveOAuthClient(org);
+  }
+  const central = centralGmailClient();
+  if (central) return central;
+  throw new NoGoogleClientError(
+    "Direct Gmail sending isn't set up: add your organization's own Google client in Settings, or set GOOGLE_GMAIL_CLIENT_ID/GOOGLE_GMAIL_CLIENT_SECRET.",
+  );
+}
+
+/**
+ * The client that issued an existing connection's tokens, so refreshes keep
+ * working even if the org's BYO setting changed after the member connected.
+ * Rows from before `clientSource` existed fall back to the org's current client.
+ */
+export function clientForSource(
+  org: { googleClientId: string | null; googleClientSecret: string | null },
+  source: string | null,
+): OAuthClientCreds {
+  if (source === "central_gmail") {
+    const central = centralGmailClient();
+    if (!central) throw new NoGoogleClientError("GOOGLE_GMAIL_CLIENT_ID/SECRET are not set.");
+    return central;
+  }
+  if (source === "central") {
+    const clientId = process.env.GOOGLE_CLIENT_ID;
+    const clientSecret = process.env.GOOGLE_CLIENT_SECRET;
+    if (!clientId || !clientSecret) throw new NoGoogleClientError();
+    return { clientId, clientSecret, source: "central" };
+  }
+  return resolveOAuthClient(org);
 }
 
 /** Load an org and resolve its sending OAuth client, or throw NoGoogleClientError. */

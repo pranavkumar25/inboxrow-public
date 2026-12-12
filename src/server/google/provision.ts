@@ -177,3 +177,22 @@ async function activate(
   void notifyCampaignLaunched(campaignId);
   return { scriptId: data.scriptId, scriptWebAppUrl: data.scriptWebAppUrl };
 }
+
+/**
+ * Take a campaign live on DIRECT sending (GMAIL_API): nothing to create in the
+ * sender's Google account and nothing to authorize, because the member already
+ * granted gmail.send + gmail.metadata when they connected. The server
+ * dispatcher picks the campaign up on its next run.
+ *
+ * Uses the same atomic DRAFT claim as provisionCampaign, so a double click
+ * can't activate twice.
+ */
+export async function activateDirectCampaign(campaignId: string): Promise<ProvisionResult> {
+  const claim = await prisma.campaign.updateMany({
+    where: { id: campaignId, status: "DRAFT", scriptId: null },
+    data: { status: "ACTIVE", transport: "GMAIL_API", authorizedAt: new Date() },
+  });
+  if (claim.count !== 1) throw new ProvisionConflictError();
+  void notifyCampaignLaunched(campaignId);
+  return { scriptId: "", scriptWebAppUrl: null };
+}

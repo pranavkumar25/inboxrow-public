@@ -3,7 +3,11 @@ import { getOrgContextForApi } from "@/server/auth-helpers";
 import { prisma } from "@/server/db";
 import { getSendingClientForCampaign, GoogleNotConnectedError } from "@/server/google/client";
 import { NoGoogleClientError } from "@/server/google/credentials";
-import { provisionCampaign, ProvisionConflictError } from "@/server/google/provision";
+import {
+  provisionCampaign,
+  activateDirectCampaign,
+  ProvisionConflictError,
+} from "@/server/google/provision";
 
 type Ctx = { params: Promise<{ id: string }> };
 
@@ -15,12 +19,12 @@ export async function POST(_req: Request, { params }: Ctx) {
   const { id } = await params;
   const campaign = await prisma.campaign.findFirst({
     where: { id, organizationId: ctx.org.id },
-    select: { id: true, scriptId: true },
+    select: { id: true, scriptId: true, status: true, createdById: true },
   });
   if (!campaign) {
     return NextResponse.json({ error: "not found" }, { status: 404 });
   }
-  if (campaign.scriptId) {
+  if (campaign.scriptId || campaign.status !== "DRAFT") {
     return NextResponse.json(
       { error: "already provisioned" },
       { status: 409 },
@@ -28,12 +32,36 @@ export async function POST(_req: Request, { params }: Ctx) {
   }
 
   try {
+    // The sender's connection decides the transport: a DIRECT connection goes
+    // live with no Google artifacts at all; otherwise the campaign joins (or
+    // creates) the sender's Apps Script.
+    const senderConn = campaign.createdById
+      ? await prisma.googleSendingConnection.findUnique({
+          where: {
+            organizationId_userId: {
+              organizationId: ctx.org.id,
+              userId: campaign.createdById,
+            },
+          },
+          select: { transport: true, brokenAt: true },
+        })
+      : null;
+
+    if (senderConn?.transport === "GMAIL_API") {
+      if (senderConn.brokenAt) {
+        throw new GoogleNotConnectedError(
+          "Google stopped accepting inboxrow's access to this Gmail account. Reconnect it in Settings → Google, then try again.",
+        );
+      }
+      return NextResponse.json({ transport: "GMAIL_API", ...(await activateDirectCampaign(id)) });
+    }
+
     // Provisions under the campaign owner's (createdById) connected Google
     // account, so the standalone script lives in their Drive and sends on
     // their Gmail quota.
     const client = await getSendingClientForCampaign(id);
     const result = await provisionCampaign(client, id);
-    return NextResponse.json(result);
+    return NextResponse.json({ transport: "APPS_SCRIPT", ...result });
   } catch (e) {
     if (e instanceof ProvisionConflictError) {
       return NextResponse.json({ error: "already provisioned" }, { status: 409 });
