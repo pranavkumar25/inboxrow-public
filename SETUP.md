@@ -326,6 +326,218 @@ pnpm dev
 
 ---
 
+## 8. Direct Gmail sending (no Apps Script)
+
+Direct sending is the second way a member's campaigns can reach Gmail. inboxrow's
+server calls the Gmail API itself with two scopes: `gmail.send` (send only) and
+`gmail.metadata` (headers and labels, never message bodies). Nothing is created
+in the member's Drive and there is one consent screen. It is for **Google
+Workspace** accounts; personal @gmail.com accounts keep using the Apps Script
+method in section 7. Both methods share the same claim, caps, rendering and
+event code (`src/server/sendBatch.ts`), so sequences, reports and notifications
+behave the same.
+
+### 8.1 Create the Gmail client (a separate Cloud project)
+
+Use a **new** Google Cloud project, not the one from section 1. This client is
+unverified on purpose (verifying `gmail.metadata` would require a CASA
+assessment), and keeping it apart means its user cap or status can never affect
+sign-in or Apps Script provisioning.
+
+1. Create a project, e.g. `inboxrow-gmail`, and enable the **Gmail API**.
+2. **OAuth consent screen**: User type **External**. Fill in app name
+   (`inboxrow`), support email, logo, home page and privacy policy.
+3. **Data Access**: add `openid`, `.../auth/userinfo.email`,
+   `.../auth/userinfo.profile`, `.../auth/gmail.send`, `.../auth/gmail.metadata`.
+4. **Publishing status: In production.** Do not leave it in Testing: refresh
+   tokens for Testing apps expire after 7 days and every mailbox would break
+   weekly. Do **not** submit it for verification.
+5. **Credentials → Create OAuth client ID → Web application.** Authorized
+   redirect URI: `{BETTER_AUTH_URL}/api/google/connect/callback`
+   (same path as the main client).
+6. Set `GOOGLE_GMAIL_CLIENT_ID` and `GOOGLE_GMAIL_CLIENT_SECRET` in Vercel.
+
+BYO orgs (section 1, Settings → Google) don't need this client: Direct uses
+their own Internal client, which only needs the Gmail API enabled and the two
+Gmail scopes added on its Data Access page.
+
+### 8.2 Run the dispatcher every minute
+
+Direct campaigns are sent by `GET /api/cron/dispatch` (bearer `CRON_SECRET`).
+Each call works for up to ~50 s and leases each mailbox, so overlapping calls
+are harmless. **Nothing sends until one of these is set up.**
+
+**Option A, Vercel Pro:** add to `vercel.json` → `crons`:
+
+```json
+{ "path": "/api/cron/dispatch", "schedule": "* * * * *" }
+```
+
+(Hobby plans reject per-minute crons at deploy time, so don't add it there.)
+
+**Option B, any plan: Supabase pg_cron.** In the Supabase SQL editor:
+
+```sql
+create extension if not exists pg_cron;
+create extension if not exists pg_net;
+
+-- Keep the secret out of the job definition.
+select vault.create_secret('<CRON_SECRET value>', 'inboxrow_cron_secret');
+
+select cron.schedule(
+  'inboxrow-dispatch',
+  '* * * * *',
+  $$
+  select net.http_get(
+    url := 'https://app.inboxrow.com/api/cron/dispatch',
+    headers := jsonb_build_object(
+      'Authorization',
+      'Bearer ' || (select decrypted_secret from vault.decrypted_secrets
+                    where name = 'inboxrow_cron_secret')
+    ),
+    timeout_milliseconds := 60000
+  );
+  $$
+);
+```
+
+Check it with `select * from cron.job_run_details order by start_time desc limit 5;`
+and `select * from net._http_response order by created desc limit 5;`.
+The daily `campaign-health` cron logs a warning if a direct mailbox hasn't
+synced for an hour, which almost always means the dispatcher isn't running.
+
+### 8.3 Turning it on for a customer
+
+1. Their **Google Workspace admin** opens Admin console → Security → API
+   controls → Manage third-party app access → **Configure new app**, searches
+   for the `GOOGLE_GMAIL_CLIENT_ID`, and sets it to **Trusted**. (Settings →
+   Google shows them these steps and the client ID.)
+2. An inboxrow **owner/admin** clicks **"Our admin has trusted inboxrow"** in
+   Settings → Google. This only unlocks the button; it's there so members of
+   untrusted domains never reach the unverified consent screen.
+3. Each member clicks **Connect directly**. New campaigns they own then go live
+   with **Go live**, with no script and no authorize popup. Campaigns already
+   running on the script keep using it until they finish.
+
+### 8.4 How it behaves
+
+- **Sending:** every minute, per mailbox: sync replies first, then claim due
+  contacts and send one at a time with the usual 10 s gap, within the same
+  per-campaign and per-account (1,200 / 90) caps.
+- **Replies and bounces:** polled from Gmail history every 2 minutes (headers
+  only). If the history cursor has expired, it re-checks the in-sequence
+  threads directly, like the script's `checkReplies`.
+- **No duplicate sends:** each message carries an `X-Inboxrow-Send` key. If a
+  send times out with no answer, the retry looks for that key in Sent mail
+  first and records it as sent if found.
+- **Revoked access** (password reset, admin removes trust, user removes the app)
+  pauses that mailbox, emails the campaign owner and admins
+  (`CONNECTION_BROKEN`), and shows **Reconnect** in Settings and on the campaign.
+  Reconnecting resumes where it left off.
+- **Disconnect** revokes the direct grant at Google.
+
+### 8.5 Limits to know
+
+- Users who connect **without** their domain trusting the client see Google's
+  unverified warning and count toward a lifetime cap of 100 users for the
+  client. The Settings gate exists to prevent that.
+- Google's developer docs discourage unverified apps with restricted scopes.
+  If Google ever asks for verification, that means CASA for `gmail.metadata`;
+  the code doesn't change, only the client's status.
+
+---
+
+## 9. Shared Apps Script (enterprise option)
+
+One Apps Script owned by inboxrow, used by every sender of the customers you
+enable it for. Each sender authorizes it once; their own triggers then run as
+them on Google's servers. inboxrow stores **no Gmail tokens** for them and
+nothing is created in their Drive. Source: `apps-script/shared/`.
+
+It is unverified under inboxrow's name, so outside a domain whose Workspace
+admin has trusted it, users see Google's warning and count toward a lifetime
+cap of 100 users. That's why it is never offered to self-serve orgs: you turn
+it on per customer in `/admin` (section 10).
+
+### 9.1 Deploy it once
+
+1. Use a Google account inboxrow controls long-term (e.g. a
+   `sending@inboxrow.com` Workspace user). It owns the script; if the account is
+   deleted, every shared-script sender stops.
+2. Create a Cloud project (e.g. `inboxrow-shared-script`), enable the **Gmail
+   API**, and set up the OAuth consent screen: **External**, **In production**,
+   app name `inboxrow`, scopes `gmail.send`, `gmail.metadata`,
+   `script.scriptapp`, `script.external_request`. Don't submit for verification.
+3. As that account, create a new Apps Script project. **Project Settings →
+   Google Cloud Platform project → Change project**, and enter the project
+   number from step 2, so the script uses a client you control (and that admins
+   can trust).
+4. Copy `apps-script/shared/Code.gs` and `apps-script/shared/appsscript.json`
+   into it (turn on "Show appsscript.json" in Project Settings), or
+   `clasp push` from `apps-script/shared/`.
+5. **Project Settings → Script properties:** `INBOXROW_BASE_URL` =
+   `https://app.inboxrow.com`.
+6. **Deploy → New deployment → Web app.** Execute as: **User accessing the web
+   app**. Who has access: **Anyone with a Google account**. Copy the `/exec` URL.
+7. Set in Vercel:
+   - `SHARED_SCRIPT_WEBAPP_URL` = the `/exec` URL
+   - `SHARED_SCRIPT_CLIENT_ID` = the OAuth client ID Apps Script created in the
+     step 2 project (Credentials page, the "Apps Script" client). Customers'
+     Workspace admins trust this ID.
+
+### 9.2 Updating it
+
+- Time-driven triggers run the project's **latest saved code**, so saving a
+  change reaches every sender at once. For changes to `doGet` (the connect
+  page), also publish a new version: Deploy → Manage deployments → Edit → New
+  version, keeping the same deployment so the URL doesn't change.
+- **Never add a scope.** That forces every shared-script sender to re-authorize.
+
+### 9.3 How a sender connects
+
+Settings → Google → **Connect** (shared script) mints a single-use link valid
+for 15 minutes and opens the web app. After Google's consent, the script
+posts the link and the Gmail address it runs as to `/api/shared-script/register`,
+gets a per-sender secret (only its hash is stored), saves it in that user's
+UserProperties, and installs that user's two triggers. Disconnecting deletes
+the secret on our side; the script's next call gets `revoked` and removes its
+own triggers. The daily health cron emails the owner if a shared-script sender
+with live campaigns hasn't checked in for an hour (usually: they removed
+inboxrow's access in their Google account).
+
+---
+
+## 10. Choosing sending methods per customer
+
+| Method | Transport | For | Admin step | Files in Drive | Gmail tokens held by inboxrow |
+| --- | --- | --- | --- | --- | --- |
+| **Direct** | Gmail API | Workspace | Trust `GOOGLE_GMAIL_CLIENT_ID` | None | Yes (encrypted) |
+| **Direct (your Google app)** | Gmail API | Workspace, BYO client | None (their Internal app) | None | Yes (encrypted) |
+| **Apps Script in your Drive** | Individual script | Anyone, incl. @gmail.com | None | One script per sender | No (provisioning token only) |
+| **Shared Apps Script** | Shared script | Enterprise | Trust `SHARED_SCRIPT_CLIENT_ID` | None | No |
+
+**Automatic (default, self-serve signups).** An org with no methods set in
+`/admin` gets the self-serve policy. New signups land on Settings → Google
+right after creating their org, with the best method preselected:
+1. Direct (your Google app), if the org added its own client;
+2. Direct, once an owner/admin confirms their Workspace admin trusted inboxrow;
+3. otherwise Apps Script in your Drive, which works immediately (no warning on
+   Workspace), plus an "upgrade to Direct" prompt with the admin steps.
+The shared script is never offered automatically.
+
+**Managed (customers you deploy).** In `/admin`, open an org's **Sending
+methods**, tick the methods its members may use and pick a default. Members
+then see only those, default first, and "Connect Gmail" uses the default. For
+a managed org, ticking Direct means you've confirmed their Workspace admin
+trusted the client, so the self-serve trust button isn't needed. Changing the
+list never touches existing connections or running campaigns; it only changes
+what members can connect next.
+
+Every connect request is checked against the policy server-side, so a member
+can't reach a method that isn't allowed or isn't set up.
+
+---
+
 ## Quotas & limits (read before scaling)
 
 - **Apps Script email quota** is the real ceiling: ~**1,500 recipients/day** on

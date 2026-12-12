@@ -137,8 +137,11 @@ export default async function CampaignDetail({
   }
   const chartData = Array.from(byDay.values());
 
-  // "Provisioned" = the sending script exists.
-  const provisioned = Boolean(campaign.scriptId);
+  // "Provisioned" = the sending script exists, or the campaign went live on a
+  // method with no per-campaign setup (Direct, or the shared script), which
+  // also needs no separate authorization.
+  const directCampaign = campaign.transport !== "APPS_SCRIPT";
+  const provisioned = Boolean(campaign.scriptId) || (directCampaign && campaign.status !== "DRAFT");
   const authorized = Boolean(campaign.authorizedAt);
   const live = authorized && campaign.status === "ACTIVE";
   const setupPending = !provisioned || !authorized;
@@ -155,10 +158,14 @@ export default async function CampaignDetail({
             userId: campaign.createdById,
           },
         },
-        select: { googleEmail: true },
+        select: { googleEmail: true, transport: true, brokenAt: true },
       })
     : null;
   const googleMissing = !provisioned && !senderConn;
+  // How this campaign sends (or will send, once set up).
+  const senderTransport = provisioned ? campaign.transport : senderConn?.transport;
+  const sendsDirect = senderTransport === "GMAIL_API" || senderTransport === "SHARED_SCRIPT";
+  const senderBroken = Boolean(sendsDirect && senderConn?.brokenAt);
   const consumerSender = senderConn
     ? isConsumerGmail(senderConn.googleEmail)
     : false;
@@ -218,11 +225,11 @@ export default async function CampaignDetail({
           tone="strong"
           title="Tracking is not configured — analytics won't update"
           action={
-            provisioned ? <ResyncButton campaignId={campaign.id} /> : undefined
+            provisioned && !directCampaign ? <ResyncButton campaignId={campaign.id} /> : undefined
           }
         >
           {health.reason}
-          {provisioned &&
+          {provisioned && !directCampaign &&
             " Once the live domain is set, click Re-sync settings to push it into this campaign's Sheet."}
         </Banner>
       )}
@@ -244,6 +251,24 @@ export default async function CampaignDetail({
           Provisioning creates this campaign's Sheet + sender script in your
           Drive and sends from your own Gmail. Link your Google account once in
           Settings → Google, then come back and provision.
+        </Banner>
+      )}
+
+      {/* Direct sender whose Google grant died — nothing sends until reconnect. */}
+      {senderBroken && (
+        <Banner
+          icon={ExclamationTriangleIcon}
+          tone="strong"
+          title="Sending is paused: reconnect Gmail"
+          action={
+            <ButtonLink href="/settings/google" variant="accent" size="sm">
+              Reconnect
+              <ArrowTopRightOnSquareIcon className="h-4 w-4" strokeWidth={1.5} />
+            </ButtonLink>
+          }
+        >
+          Google stopped accepting inboxrow's access to {senderConn?.googleEmail}.
+          Queued contacts resume where they left off once it's reconnected.
         </Banner>
       )}
 
@@ -276,15 +301,25 @@ export default async function CampaignDetail({
             <SetupStep
               n={1}
               state={provisioned ? "done" : "current"}
-              title="Set up sending"
-              description="Connects this campaign to your sending script in Google Apps Script. Your first campaign creates it; later ones reuse it."
+              title={sendsDirect ? "Go live" : "Set up sending"}
+              description={
+                senderTransport === "SHARED_SCRIPT"
+                  ? "Sends through inboxrow's shared script, which you authorized when you connected. Nothing is added to your Drive."
+                  : sendsDirect
+                  ? "Sends directly through your connected Gmail. Nothing is added to your Drive."
+                  : "Connects this campaign to your sending script in Google Apps Script. Your first campaign creates it; later ones reuse it."
+              }
               action={!provisioned && <ProvisionButton campaignId={campaign.id} />}
             />
             <SetupStep
               n={2}
               state={authorized ? "done" : provisioned ? "current" : "todo"}
               title="Authorize Gmail"
-              description="Once per Google account — later campaigns skip this step. Sending runs on your own account and quota."
+              description={
+                sendsDirect
+                  ? "Already done when you connected your Gmail."
+                  : "Once per Google account — later campaigns skip this step. Sending runs on your own account and quota."
+              }
               action={
                 provisioned &&
                 !authorized && <AuthorizeButton campaignId={campaign.id} />

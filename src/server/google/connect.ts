@@ -2,10 +2,16 @@ import { google } from "googleapis";
 import { prisma } from "@/server/db";
 import { encrypt, sign } from "@/server/crypto";
 import {
-  getOrgOAuthClient,
+  resolveOAuthClient,
+  centralGmailClient,
+  NoGoogleClientError,
   connectRedirectUri,
   SENDING_SCOPES,
+  DIRECT_SCOPES,
+  DIRECT_REQUIRED_SCOPES,
+  type OAuthClientCreds,
 } from "@/server/google/credentials";
+import { isConsumerGmail } from "@/server/sendState";
 
 /**
  * The Google SENDING connection flow — a custom OAuth grant separate from
@@ -18,7 +24,50 @@ import {
 /** Short-lived cookie binding the OAuth connect flow to the initiating browser. */
 export const CONNECT_NONCE_COOKIE = "g_connect_nonce";
 
-type StatePayload = { orgId: string; userId: string; nonce: string };
+/**
+ * Which sending method the member is connecting through OAuth:
+ *   script      provisioning scopes for the per-sender Apps Script (APPS_SCRIPT)
+ *   direct      gmail.send + gmail.metadata via inboxrow's Gmail client (GMAIL_API)
+ *   direct_byo  the same scopes via the org's own Internal client (GMAIL_API)
+ * (The shared script has no OAuth step here; see sharedScript.ts.)
+ */
+export type ConnectMode = "script" | "direct" | "direct_byo";
+
+const isDirect = (mode: ConnectMode) => mode === "direct" || mode === "direct_byo";
+
+type StatePayload = { orgId: string; userId: string; nonce: string; mode: ConnectMode };
+
+/** A connect failure the Settings page explains with its own message. */
+export class ConnectError extends Error {
+  constructor(
+    public code: "missing_scopes" | "personal_gmail" | "no_refresh_token",
+    message: string,
+  ) {
+    super(message);
+    this.name = "ConnectError";
+  }
+}
+
+/** The OAuth client used for a given connect mode in this org. */
+async function clientForMode(orgId: string, mode: ConnectMode): Promise<OAuthClientCreds> {
+  const org = await prisma.organization.findUnique({
+    where: { id: orgId },
+    select: { googleClientId: true, googleClientSecret: true },
+  });
+  if (!org) throw new Error("Organization not found");
+  if (mode === "direct") {
+    const central = centralGmailClient();
+    if (!central) throw new NoGoogleClientError("inboxrow's Gmail client (GOOGLE_GMAIL_CLIENT_ID/SECRET) isn't configured.");
+    return central;
+  }
+  if (mode === "direct_byo") {
+    if (!org.googleClientId || !org.googleClientSecret) {
+      throw new NoGoogleClientError("This organization hasn't added its own Google client yet.");
+    }
+    return resolveOAuthClient(org);
+  }
+  return resolveOAuthClient(org);
+}
 
 /** Tamper-proof `state`: base64url(JSON) + "." + HMAC, tying the callback to
  *  the org + member that started it, plus a per-flow nonce that must match a
@@ -39,7 +88,13 @@ export function decodeState(state: string | null): StatePayload | null {
       typeof parsed?.userId === "string" &&
       typeof parsed?.nonce === "string"
     ) {
-      return { orgId: parsed.orgId, userId: parsed.userId, nonce: parsed.nonce };
+      return {
+        orgId: parsed.orgId,
+        userId: parsed.userId,
+        nonce: parsed.nonce,
+        mode:
+          parsed.mode === "direct" || parsed.mode === "direct_byo" ? parsed.mode : "script",
+      };
     }
   } catch {
     // fall through
@@ -53,8 +108,9 @@ export async function buildConnectUrl(
   orgId: string,
   userId: string,
   nonce: string,
+  mode: ConnectMode = "script",
 ): Promise<string> {
-  const { clientId, clientSecret } = await getOrgOAuthClient(orgId);
+  const { clientId, clientSecret } = await clientForMode(orgId, mode);
   const oauth2 = new google.auth.OAuth2(
     clientId,
     clientSecret,
@@ -62,14 +118,18 @@ export async function buildConnectUrl(
   );
   return oauth2.generateAuthUrl({
     access_type: "offline", // request a refresh token
-    prompt: "consent", // force refresh_token issuance on re-consent
-    include_granted_scopes: true,
-    scope: SENDING_SCOPES,
-    state: encodeState({ orgId, userId, nonce }),
+    // Force refresh_token issuance on re-consent; for direct, also let the
+    // member pick which Google account (often not the browser's default).
+    prompt: isDirect(mode) ? "consent select_account" : "consent",
+    // Direct asks for exactly its two Gmail scopes, so the granted-scope check
+    // below sees only what this consent granted.
+    include_granted_scopes: !isDirect(mode),
+    scope: isDirect(mode) ? DIRECT_SCOPES : SENDING_SCOPES,
+    state: encodeState({ orgId, userId, nonce, mode }),
   });
 }
 
-export type ConnectResult = { orgId: string; googleEmail: string };
+export type ConnectResult = { orgId: string; googleEmail: string; mode: ConnectMode };
 
 /**
  * Exchange the callback code for tokens and persist the member's connection.
@@ -88,7 +148,7 @@ export async function handleConnectCallback(
 ): Promise<ConnectResult> {
   const decoded = decodeState(state);
   if (!decoded) throw new Error("Invalid or tampered OAuth state");
-  const { orgId, userId, nonce } = decoded;
+  const { orgId, userId, nonce, mode } = decoded;
 
   if (!expected.cookieNonce || expected.cookieNonce !== nonce) {
     throw new Error("OAuth state nonce did not match the initiating browser");
@@ -97,10 +157,10 @@ export async function handleConnectCallback(
     throw new Error("OAuth callback session does not match the initiating user");
   }
 
-  const { clientId, clientSecret } = await getOrgOAuthClient(orgId);
+  const client = await clientForMode(orgId, mode);
   const oauth2 = new google.auth.OAuth2(
-    clientId,
-    clientSecret,
+    client.clientId,
+    client.clientSecret,
     connectRedirectUri(),
   );
   const { tokens } = await oauth2.getToken(code);
@@ -116,7 +176,81 @@ export async function handleConnectCallback(
   const encAccess = tokens.access_token ? encrypt(tokens.access_token) : null;
   const encRefresh = tokens.refresh_token ? encrypt(tokens.refresh_token) : null;
   const expiresAt = tokens.expiry_date ? new Date(tokens.expiry_date) : null;
-  const scope = tokens.scope ?? SENDING_SCOPES.join(" ");
+  const scope = tokens.scope ?? (isDirect(mode) ? DIRECT_SCOPES : SENDING_SCOPES).join(" ");
+  const transport = isDirect(mode) ? "GMAIL_API" : "APPS_SCRIPT";
+
+  const existing = await prisma.googleSendingConnection.findUnique({
+    where: { organizationId_userId: { organizationId: orgId, userId } },
+    select: { clientSource: true, transport: true },
+  });
+
+  let gmailHistoryId: string | null = null;
+  if (isDirect(mode)) {
+    // Revoking drops the member's whole grant for this client, so skip it when
+    // their current, working connection uses the same client.
+    const sameClientInUse =
+      existing?.transport === "GMAIL_API" && existing.clientSource === client.source;
+    const reject = async (err: ConnectError) => {
+      // Don't keep a grant we won't use.
+      if (!sameClientInUse) {
+        await oauth2.revokeToken(tokens.refresh_token ?? tokens.access_token ?? "").catch(() => {});
+      }
+      throw err;
+    };
+    // Granular consent lets people untick boxes; sending needs both.
+    const granted = new Set(scope.split(/\s+/));
+    if (!DIRECT_REQUIRED_SCOPES.every((s) => granted.has(s))) {
+      await reject(
+        new ConnectError(
+          "missing_scopes",
+          "Both Gmail permissions are needed: sending, and reading message headers to detect replies and bounces.",
+        ),
+      );
+    }
+    // Direct sending is for Google Workspace. Personal accounts can't be
+    // admin-trusted, so they use the Apps Script method instead.
+    if (isConsumerGmail(googleEmail)) {
+      await reject(
+        new ConnectError(
+          "personal_gmail",
+          "Direct sending works with Google Workspace accounts. Use the Apps Script method for a personal @gmail.com account.",
+        ),
+      );
+    }
+    // Start the reply-detection cursor now, so nothing sent from here on is missed.
+    try {
+      const { data } = await google.gmail({ version: "v1", auth: oauth2 }).users.getProfile({ userId: "me" });
+      gmailHistoryId = data.historyId ? String(data.historyId) : null;
+    } catch {
+      // The dispatcher baselines it on its first run instead.
+    }
+  }
+
+  // A refresh token is tied to the client that issued it. Keeping an old one
+  // after switching method (or client) would break every later refresh.
+  // (Rows from before clientSource existed were all issued by the org's
+  // current script-mode client, so null counts as unchanged for script mode.)
+  const switched =
+    !existing ||
+    existing.transport !== transport ||
+    (existing.clientSource ?? (transport === "APPS_SCRIPT" ? client.source : null)) !== client.source;
+  if (!encRefresh && switched) {
+    throw new ConnectError(
+      "no_refresh_token",
+      "Google didn't return a long-lived token. Remove inboxrow at myaccount.google.com/permissions and connect again.",
+    );
+  }
+
+  const health = {
+    transport,
+    clientSource: client.source,
+    sharedSecretHash: null,
+    brokenAt: null,
+    brokenReason: null,
+    gmailHistoryId,
+    lastSyncAt: null,
+    dispatchLockedUntil: null,
+  } as const;
 
   await prisma.googleSendingConnection.upsert({
     where: { organizationId_userId: { organizationId: orgId, userId } },
@@ -131,17 +265,20 @@ export async function handleConnectCallback(
       refreshToken: encRefresh,
       expiresAt,
       scope,
+      ...health,
     },
     update: {
       googleEmail,
       googleSub,
       accessToken: encAccess,
-      // Keep the existing refresh token if Google didn't send a new one.
+      // Keep the existing refresh token if Google didn't send a new one (only
+      // possible when the method and client are unchanged, checked above).
       ...(encRefresh ? { refreshToken: encRefresh } : {}),
       expiresAt,
       scope,
+      ...health,
     },
   });
 
-  return { orgId, googleEmail };
+  return { orgId, googleEmail, mode };
 }

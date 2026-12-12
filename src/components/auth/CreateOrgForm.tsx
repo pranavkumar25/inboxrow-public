@@ -43,7 +43,9 @@ export function CreateOrgForm() {
       if (orgId) {
         await authClient.organization.setActive({ organizationId: orgId });
       }
-      router.push("/dashboard");
+      // Self-serve signups go straight to connecting Gmail, where the best
+      // sending method for them is preselected (Settings → Google, ?welcome).
+      router.push("/settings/google?welcome=1");
       router.refresh();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Something went wrong");
